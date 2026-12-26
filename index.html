@@ -234,6 +234,11 @@
   .eye-metric strong { color: #f1eee8; font-weight: 600; }
   #btn-camera.active { border-color: #8dc9e8; background: rgba(82,111,155,.28); }
 
+
+#pa-diagnostics-toggle{position:fixed;right:12px;bottom:12px;z-index:10020;border:1px solid rgba(180,205,255,.24);border-radius:20px;background:rgba(8,12,25,.58);color:rgba(225,235,255,.78);font:11px -apple-system,BlinkMacSystemFont,sans-serif;padding:7px 10px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+#pa-diagnostics{position:fixed;right:12px;bottom:48px;z-index:10020;min-width:174px;padding:9px 11px;border:1px solid rgba(180,205,255,.18);border-radius:12px;background:rgba(5,9,20,.70);color:rgba(225,235,255,.88);font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.18)}
+#pa-diagnostics[hidden]{display:none}#pa-diagnostics .diag-row{display:flex;justify-content:space-between;gap:14px}#pa-diagnostics b{font-weight:600;color:#d9e7ff}
+
 </style>
 </head>
 <body>
@@ -335,6 +340,14 @@
 
   var hud = document.getElementById('hud');
   var btnToggle = document.getElementById('btn-toggle');
+  var diagToggle = document.getElementById('pa-diagnostics-toggle');
+  var diagPanel = document.getElementById('pa-diagnostics');
+  var diagFps = document.getElementById('pa-diag-fps');
+  var diagFrame = document.getElementById('pa-diag-frame');
+  var diagDetect = document.getElementById('pa-diag-detect');
+  var diagDelegate = document.getElementById('pa-diag-delegate');
+  var diagQuality = document.getElementById('pa-diag-quality');
+  var diagAudio = document.getElementById('pa-diag-audio');
   var btnAudio = document.getElementById('btn-audio');
   var btnAudioTest = document.getElementById('btn-audio-test');
   var btnCamera = document.getElementById('btn-camera');
@@ -350,6 +363,10 @@
   var faceLandmarker = null;
   var eyeTrackingActive = false;
   var eyeModelLoading = false;
+  var cameraSessionToken = 0;
+  var isCameraDesired = false;
+  var activeDelegate = '—';
+  var lastDetectMs = 0;
   var eyeLastInference = 0;
   var eyeLastBlink = false;
   var eyeBlinkCount = 0;
@@ -409,14 +426,23 @@
 
   var particles = [];
   var simTime = 0;
-  var lastTime = Date.now();
+  var lastTime = performance.now();
   var rafId = 0;
   var eyeInferenceTimer = 0;
   var lastVideoTime = -1;
   var qualityScale = 1;
+  var qualityLevel = 0; // 0 HIGH, 1 MEDIUM, 2 LOW, 3 EMERGENCY
+  var qualityNames = ['HIGH', 'MEDIUM', 'LOW', 'EMERGENCY'];
+  var qualityScales = [1, 0.70, 0.40, 0.12];
   var frameAvgMs = 16.7;
+  var frameSamples = [];
+  var slowFrameStreak = 0;
   var lowFpsSince = 0;
   var recoverySince = 0;
+  var lastQualityUpdate = 0;
+  var frameRenderMs = 0;
+  var lastFrameStart = 0;
+  var gradientCache = { bg: null, depth: null, halo: null, core: null };
   var audioSuspendTimer = 0;
   var hideTimer = null;
 
@@ -459,7 +485,7 @@
         setAudioButton('Звук: нажмите', false);
       });
     }
-    if (audioEnabled && audioCtx && audioCtx.state !== 'running') {
+    if (!isPaused && audioEnabled && audioCtx && audioCtx.state !== 'running') {
       audioCtx.resume().then(function() {
         if (audioCtx.state === 'running') {
           setAudioButton('Звук: Вкл', true);
@@ -888,6 +914,7 @@
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    gradientCache.bg = gradientCache.depth = null;
   }
 
   window.addEventListener('resize', resize, false);
@@ -978,7 +1005,7 @@
   }
   initBreathSprites();
   function drawBreathCloud(x, y, radius, progress, layer, strength, dim) {
-    if (radius < 1 || progress <= 0) return;
+    if (qualityLevel >= 3 || radius < 1 || progress <= 0) return;
     var fadeIn = smoothstep(0.025, 0.24, progress);
     var fadeOut = 1 - smoothstep(0.76, 1.0, progress);
     var envelope = fadeIn * fadeOut * strength * dim;
@@ -987,7 +1014,7 @@
     var sprite = breathSprites[layer] || breathSprites[0];
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    for (var i = 0; i < 12; i++) {
+    for (var i = 0; i < (qualityLevel === 0 ? 12 : qualityLevel === 1 ? 8 : qualityLevel === 2 ? 4 : 0); i++) {
       var seed = i * 127.1 + layer * 311.7;
       var n1 = Math.abs((Math.sin(seed) * 43758.5453) % 1);
       var n2 = Math.abs((Math.sin(seed * 1.73 + 19.19) * 24634.6345) % 1);
@@ -1014,18 +1041,22 @@
   }
 
   async function stopEyeTracking() {
+    var stopToken = ++cameraSessionToken;
+    isCameraDesired = false;
+    eyeModelLoading = false;
     eyeTrackingActive = false;
     if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
-    if (eyeCameraStream) {
-      eyeCameraStream.getTracks().forEach(function(track) { try { track.stop(); } catch (e) {} });
-      eyeCameraStream = null;
-    }
+    var oldStream = eyeCameraStream;
+    eyeCameraStream = null;
+    if (oldStream) oldStream.getTracks().forEach(function(track) { try { track.stop(); } catch (e) {} });
     if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} eyeVideo = null; }
     var oldLandmarker = faceLandmarker;
     faceLandmarker = null;
     if (oldLandmarker && typeof oldLandmarker.close === 'function') {
       try { await oldLandmarker.close(); } catch (closeError) { console.warn('MediaPipe close:', closeError); }
     }
+    if (stopToken !== cameraSessionToken) return;
+    activeDelegate = '—';
     lastVideoTime = -1;
     btnCamera.textContent = 'Камера: Выкл';
     btnCamera.classList.remove('active');
@@ -1034,7 +1065,116 @@
     eyeStableSince = 0; tunnelStrength = 0;
   }
 
-  function eyeDistance(a, b) {
+  async function startEyeTracking() {
+    if (eyeTrackingActive || eyeModelLoading) return;
+    var currentToken = ++cameraSessionToken;
+    isCameraDesired = true;
+    eyePanel.classList.add('visible');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setEyeStatus('Камера недоступна: нужен поддерживаемый защищённый контекст.');
+      isCameraDesired = false;
+      return;
+    }
+    eyeModelLoading = true;
+    btnCamera.disabled = false;
+    btnCamera.textContent = 'Камера: Загрузка · нажмите для отмены';
+    setEyeStatus('Запрашиваем разрешение на фронтальную камеру…');
+    var pendingStream = null;
+    var pendingVideo = null;
+    var pendingLandmarker = null;
+    try {
+      pendingStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 10, max: 10 } }
+      });
+      if (currentToken !== cameraSessionToken || !isCameraDesired) {
+        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
+        return;
+      }
+      eyeCameraStream = pendingStream;
+      pendingVideo = document.createElement('video');
+      pendingVideo.setAttribute('playsinline', '');
+      pendingVideo.muted = true;
+      pendingVideo.autoplay = true;
+      pendingVideo.srcObject = pendingStream;
+      eyeVideo = pendingVideo;
+      await pendingVideo.play();
+      if (currentToken !== cameraSessionToken || !isCameraDesired) {
+        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
+        if (pendingVideo) { try { pendingVideo.pause(); pendingVideo.srcObject = null; } catch (e) {} }
+        if (eyeVideo === pendingVideo) eyeVideo = null;
+        if (eyeCameraStream === pendingStream) eyeCameraStream = null;
+        return;
+      }
+      setEyeStatus('Камера работает. Загружаем модель анализа глаз…');
+      var vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+      if (currentToken !== cameraSessionToken || !isCameraDesired) {
+        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
+        return;
+      }
+      var fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+      if (currentToken !== cameraSessionToken || !isCameraDesired) {
+        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
+        return;
+      }
+      var modelOptions = {
+        baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate: 'GPU' },
+        runningMode: 'VIDEO', numFaces: 1,
+        outputFaceBlendshapes: false,
+        outputFacialTransformationMatrixes: false
+      };
+      try {
+        pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
+        activeDelegate = 'GPU';
+      } catch (gpuError) {
+        if (currentToken !== cameraSessionToken || !isCameraDesired) throw gpuError;
+        modelOptions.baseOptions.delegate = 'CPU';
+        pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
+        activeDelegate = 'CPU';
+      }
+      if (currentToken !== cameraSessionToken || !isCameraDesired) {
+        if (pendingLandmarker && typeof pendingLandmarker.close === 'function') {
+          try { await pendingLandmarker.close(); } catch (e) {}
+        }
+        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
+        if (pendingVideo) { try { pendingVideo.pause(); pendingVideo.srcObject = null; } catch (e) {} }
+        if (eyeVideo === pendingVideo) eyeVideo = null;
+        if (eyeCameraStream === pendingStream) eyeCameraStream = null;
+        return;
+      }
+      faceLandmarker = pendingLandmarker;
+      pendingLandmarker = null;
+      eyeTrackingActive = true;
+      btnCamera.textContent = 'Камера: Вкл';
+      btnCamera.classList.add('active');
+      setEyeStatus('Отслеживание активно · анализ выполняется на устройстве');
+      eyeLastInference = 0;
+      scheduleEyeInference();
+    } catch (err) {
+      if (pendingLandmarker && typeof pendingLandmarker.close === 'function') {
+        try { await pendingLandmarker.close(); } catch (closeError) { console.warn('MediaPipe cleanup:', closeError); }
+      }
+      if (pendingStream) pendingStream.getTracks().forEach(function(track) { try { track.stop(); } catch (e) {} });
+      if (currentToken === cameraSessionToken) {
+        eyeTrackingActive = false;
+        isCameraDesired = false;
+        eyeCameraStream = null;
+        if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} eyeVideo = null; }
+        faceLandmarker = null;
+        activeDelegate = '—';
+        var msg = err && err.name ? err.name : 'ошибка';
+        var detail = err && err.message ? err.message : '';
+        setEyeStatus('Не удалось запустить камеру/модель: ' + msg + (detail ? ' — ' + detail : ''));
+      }
+    } finally {
+      if (currentToken === cameraSessionToken) {
+        eyeModelLoading = false;
+        btnCamera.disabled = false;
+      }
+    }
+  }
+
+    function eyeDistance(a, b) {
     var dx = a.x - b.x, dy = a.y - b.y;
     return Math.sqrt(dx * dx + dy * dy);
   }
@@ -1125,7 +1265,9 @@
     try {
       // Синхронный MediaPipe остаётся на главном потоке ради совместимости iOS Safari,
       // но запускается отдельным таймером, а не в rAF.
+      var detectStart = performance.now();
       var result = faceLandmarker.detectForVideo(eyeVideo, timestamp);
+      lastDetectMs = performance.now() - detectStart;
       var lm = result && result.faceLandmarks && result.faceLandmarks[0];
       if (!lm) {
         eyeFace.textContent = 'Не найдено'; eyeGaze.textContent = '—'; eyeIris.textContent = '—';
@@ -1185,24 +1327,70 @@
     scheduleEyeInference();
   }
 
-  function render() {
-    var now = Date.now();
-    var dt = Math.min((now - lastTime) / 1000, 0.1);
-    lastTime = now;
-    var frameMs = dt * 1000;
-    frameAvgMs = frameAvgMs * 0.90 + frameMs * 0.10;
-    var perfNow = performance.now();
-    if (frameAvgMs > 1000 / 45) {
+  function updateDynamicQuality(now, frameMs) {
+    frameSamples.push({ t: now, ms: frameMs });
+    while (frameSamples.length && now - frameSamples[0].t > 1800) frameSamples.shift();
+    var sum = 0;
+    for (var qi = 0; qi < frameSamples.length; qi++) sum += frameSamples[qi].ms;
+    frameAvgMs = frameSamples.length ? sum / frameSamples.length : frameMs;
+    slowFrameStreak = frameMs > 33 ? slowFrameStreak + 1 : 0;
+    if (slowFrameStreak >= 3 && qualityLevel < 3) {
+      qualityLevel++;
+      slowFrameStreak = 0;
+      lowFpsSince = now;
       recoverySince = 0;
-      if (!lowFpsSince) lowFpsSince = perfNow;
-      if (perfNow - lowFpsSince > 2000) qualityScale = 0.62;
+    } else if (frameAvgMs > (1000 / 45)) {
+      recoverySince = 0;
+      if (!lowFpsSince) lowFpsSince = now;
+      if (now - lowFpsSince >= 2000 && qualityLevel < 3) {
+        qualityLevel++;
+        lowFpsSince = now;
+      }
     } else {
       lowFpsSince = 0;
-      if (qualityScale < 1) {
-        if (!recoverySince) recoverySince = perfNow;
-        if (perfNow - recoverySince > 5000) { qualityScale = 1; recoverySince = 0; }
-      }
+      if (frameAvgMs < (1000 / 55) && qualityLevel > 0) {
+        if (!recoverySince) recoverySince = now;
+        if (now - recoverySince >= 4000) {
+          qualityLevel--;
+          recoverySince = now;
+        }
+      } else recoverySince = 0;
     }
+    qualityScale = qualityScales[qualityLevel];
+  }
+
+  function cachedRadialSprite(slot, key, size, stops) {
+    var cached = gradientCache[slot];
+    if (cached && cached.key === key) return cached.canvas;
+    var c = document.createElement('canvas');
+    c.width = c.height = size;
+    var g = c.getContext('2d');
+    var grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size * 0.49);
+    for (var i = 0; i < stops.length; i++) grad.addColorStop(stops[i][0], stops[i][1]);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    gradientCache[slot] = { key: key, canvas: c };
+    return c;
+  }
+
+  function renderHudDiagnostics(fps, frameMs) {
+    if (!diagPanel || diagPanel.hidden) return;
+    diagFps.textContent = fps.toFixed(0);
+    diagFrame.textContent = frameMs.toFixed(1);
+    diagDetect.textContent = eyeTrackingActive ? lastDetectMs.toFixed(1) : '—';
+    diagDelegate.textContent = eyeTrackingActive ? activeDelegate : '—';
+    diagQuality.textContent = qualityNames[qualityLevel];
+    diagAudio.textContent = audioCtx ? audioCtx.state : (htmlAudio ? (htmlAudio.paused ? 'paused' : 'running') : '—');
+  }
+
+  function render() {
+    var perfNow = performance.now();
+    var now = perfNow;
+    var dt = Math.min(Math.max(0, (now - lastTime) / 1000), 0.1);
+    lastTime = now;
+    var frameMs = dt * 1000;
+    updateDynamicQuality(perfNow, frameMs);
+    var frameStart = performance.now();
 
     if (!isPaused) {
       simTime += dt;
@@ -1276,16 +1464,21 @@
 
     // До фиксации сцена почти плоская и тёмная: никаких готовых очертаний туннеля.
     // Центральная глубина проявляется только вместе с устойчивой фиксацией.
-    var bgGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxDim * 0.78);
     var baseGlow = Math.round(5 + 10 * tunnelStrength);
-    var bgHueColor = 'hsl(' + gazeHue.toFixed(1) + ', 66%, ' + (8 + 5 * eyeAdaptationSmoothed).toFixed(1) + '%)';
-    var bgEdgeColor = colorTracking ? 'hsl(' + gazeHue.toFixed(1) + ', 58%, 3.2%)' : '#03050B';
-    bgGrad.addColorStop(0, colorTracking ? bgHueColor : ('rgb(' + baseGlow + ',' + (7 + Math.round(9 * tunnelStrength)) + ',' + (13 + Math.round(26 * tunnelStrength)) + ')'));
-    bgGrad.addColorStop(0.35, bgEdgeColor);
-    bgGrad.addColorStop(0.75, bgEdgeColor);
-    bgGrad.addColorStop(1, bgEdgeColor);
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, width, height);
+    var bgHueColor = 'hsl(' + (Math.round(gazeHue / 2) * 2).toFixed(1) + ', 66%, ' + (Math.round((8 + 5 * eyeAdaptationSmoothed) / 2) * 2).toFixed(1) + '%)';
+    var bgEdgeColor = colorTracking ? 'hsl(' + (Math.round(gazeHue / 2) * 2).toFixed(1) + ', 58%, 3.2%)' : '#03050B';
+    var bgCenterColor = colorTracking ? bgHueColor : ('rgb(' + baseGlow + ',' + (7 + Math.round(9 * tunnelStrength)) + ',' + (13 + Math.round(26 * tunnelStrength)) + ')');
+    var bgKey = [Math.round(gazeHue / 2), Math.round(tunnelStrength * 20), Math.round(eyeAdaptationSmoothed * 20), colorTracking ? 1 : 0, width, height, dpr].join(':');
+    var bgSprite = gradientCache.bg && gradientCache.bg.key === bgKey ? gradientCache.bg.canvas : null;
+    if (!bgSprite) {
+      var bgCanvas = document.createElement('canvas'); bgCanvas.width = Math.max(1, Math.round(width * dpr)); bgCanvas.height = Math.max(1, Math.round(height * dpr));
+      var bgCtx = bgCanvas.getContext('2d');
+      var bgGrad = bgCtx.createRadialGradient(cx * dpr, cy * dpr, 0, cx * dpr, cy * dpr, maxDim * 0.78 * dpr);
+      bgGrad.addColorStop(0, bgCenterColor); bgGrad.addColorStop(0.35, bgEdgeColor); bgGrad.addColorStop(0.75, bgEdgeColor); bgGrad.addColorStop(1, bgEdgeColor);
+      bgCtx.fillStyle = bgGrad; bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+      gradientCache.bg = { key: bgKey, canvas: bgCanvas }; bgSprite = bgCanvas;
+    }
+    ctx.drawImage(bgSprite, 0, 0, width, height);
 
     // Глубинный свет не смещает источник портала: он закреплён в точке фиксации.
     var depthR = minDim * (0.48 - 0.06 * phase2to3);
@@ -1296,17 +1489,24 @@
 
     // Центральная световая глубина также скрыта до фиксации — иначе глаз сразу
     // считывает готовую сферу ещё до начала наблюдения.
-    var depthGrad = ctx.createRadialGradient(fixationX, fixationY, 0, fixationX, fixationY, depthR);
-    depthGrad.addColorStop(0, 'rgba(' + nebR + ',' + nebG + ',' + nebB + ',' + (0.105 * tunnelStrength * purkinjeDim).toFixed(3) + ')');
-    depthGrad.addColorStop(0.5, 'rgba(24, 39, 70, ' + (0.075 * tunnelStrength * purkinjeDim).toFixed(3) + ')');
-    depthGrad.addColorStop(1, 'rgba(3, 2, 6, 0)');
-    ctx.fillStyle = depthGrad;
-    ctx.fillRect(0, 0, width, height);
+    var depthKey = [nebR, nebG, nebB, Math.round(tunnelStrength * 20), Math.round(purkinjeDim * 20), width, height, dpr, Math.round(depthR)].join(':');
+    var depthSprite = gradientCache.depth && gradientCache.depth.key === depthKey ? gradientCache.depth.canvas : null;
+    if (!depthSprite) {
+      var depthCanvas = document.createElement('canvas'); depthCanvas.width = Math.max(1, Math.round(width * dpr)); depthCanvas.height = Math.max(1, Math.round(height * dpr));
+      var depthCtx = depthCanvas.getContext('2d');
+      var depthGrad = depthCtx.createRadialGradient(fixationX * dpr, fixationY * dpr, 0, fixationX * dpr, fixationY * dpr, depthR * dpr);
+      depthGrad.addColorStop(0, 'rgba(' + nebR + ',' + nebG + ',' + nebB + ',' + (0.105 * tunnelStrength * purkinjeDim).toFixed(3) + ')');
+      depthGrad.addColorStop(0.5, 'rgba(24, 39, 70, ' + (0.075 * tunnelStrength * purkinjeDim).toFixed(3) + ')');
+      depthGrad.addColorStop(1, 'rgba(3, 2, 6, 0)');
+      depthCtx.fillStyle = depthGrad; depthCtx.fillRect(0, 0, depthCanvas.width, depthCanvas.height);
+      gradientCache.depth = { key: depthKey, canvas: depthCanvas }; depthSprite = depthCanvas;
+    }
+    if (qualityLevel < 3) ctx.drawImage(depthSprite, 0, 0, width, height);
 
     // Скрытая периферическая линза. Это не нарисованное кольцо: широкая,
     // неравномерная дымчатая зона создаёт намёк на вогнутую оболочку только
     // после длительной фиксации. При отведении взгляда она растворяется.
-    if (tunnelStrength > 0.001) {
+    if (qualityLevel < 3 && tunnelStrength > 0.001) {
       var lensAlpha = tunnelStrength;
       ctx.save();
       ctx.globalAlpha = lensAlpha * 0.023;
@@ -1322,7 +1522,7 @@
         [cx - minDim * 0.12, cy + minDim * 0.49, minDim * 0.30, 0.013]
       ];
       ctx.save();
-      for (var hb = 0; hb < (qualityScale < 0.75 ? 1 : hazeBlobs.length); hb++) {
+      for (var hb = 0; hb < (qualityLevel >= 2 ? 1 : qualityLevel === 1 ? 2 : hazeBlobs.length); hb++) {
         var h = hazeBlobs[hb];
         var hs = h[2] * 2;
         ctx.globalAlpha = h[3] * lensAlpha;
@@ -1345,7 +1545,7 @@
     var maxExitRadius = Math.sqrt(fixationX * fixationX + fixationY * fixationY) * 1.72;
     var ringTravelTime = 8.0;
     var ringOffsets = [0, 0.24, 0.49];
-    for (var ri = breathRings.length - 1; ri >= 0; ri--) {
+    for (var ri = (qualityLevel >= 3 ? -1 : breathRings.length - 1); ri >= 0; ri--) {
       var pulse = breathRings[ri];
       var pulseAge = (simTime - pulse.birth) * adaptedFlowSpeed;
       var pulseLife = ringTravelTime + ringOffsets[2];
@@ -1360,7 +1560,7 @@
       }
     }
 
-    var desiredCount = Math.max(42, Math.round(Math.min(150, 46 + depthLevel * 150) * qualityScale));
+    var desiredCount = qualityLevel === 3 ? 8 : Math.max(12, Math.round(Math.min(150, 46 + depthLevel * 150) * qualityScale));
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
 
@@ -1416,30 +1616,32 @@
     var outerHaloG = Math.round(lerp(44, 56, breathWave));
     var outerHaloB = Math.round(lerp(126, 114, breathWave));
 
-    var haloGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, haloR);
-    haloGrad.addColorStop(0, 'rgba(' + innerHaloR + ',' + innerHaloG + ',' + innerHaloB + ',' + Math.min(1, haloAlpha).toFixed(3) + ')');
-    haloGrad.addColorStop(0.24, 'rgba(' + midHaloR + ',' + midHaloG + ',' + midHaloB + ',' + (haloAlpha * 0.54).toFixed(3) + ')');
-    haloGrad.addColorStop(0.55, 'rgba(' + outerHaloR + ',' + outerHaloG + ',' + outerHaloB + ',' + (haloAlpha * 0.28).toFixed(3) + ')');
-    haloGrad.addColorStop(1, 'rgba(5, 3, 9, 0)');
-    ctx.fillStyle = haloGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
-    ctx.fill();
+    var haloKey = [innerHaloR, innerHaloG, innerHaloB, midHaloR, midHaloG, midHaloB, outerHaloR, outerHaloG, outerHaloB, Math.round(haloAlpha * 20)].join(':');
+    var haloSprite = cachedRadialSprite('halo', haloKey, 256, [
+      [0, 'rgba(' + innerHaloR + ',' + innerHaloG + ',' + innerHaloB + ',1)'],
+      [0.24, 'rgba(' + midHaloR + ',' + midHaloG + ',' + midHaloB + ',0.54)'],
+      [0.55, 'rgba(' + outerHaloR + ',' + outerHaloG + ',' + outerHaloB + ',0.28)'],
+      [1, 'rgba(5, 3, 9, 0)']
+    ]);
+    ctx.save(); ctx.globalAlpha = Math.min(1, haloAlpha);
+    ctx.drawImage(haloSprite, cx - haloR, cy - haloR, haloR * 2, haloR * 2);
+    ctx.restore();
 
     var coreR = minDim * 0.022;
     var coreMidR = Math.round(lerp(236, 255, breathWave));
     var coreMidG = Math.round(lerp(212, 226, breathWave));
     var coreMidB = Math.round(lerp(202, 168, breathWave));
 
-    var coreGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, coreR);
-    coreGrad.addColorStop(0, 'rgba(255, 250, 240, ' + Math.min(1, 0.58 * purkinjeDim).toFixed(3) + ')');
-    coreGrad.addColorStop(0.30, 'rgba(' + coreMidR + ',' + coreMidG + ',' + coreMidB + ',' + Math.min(1, 0.46 * purkinjeDim).toFixed(3) + ')');
-    coreGrad.addColorStop(0.68, 'rgba(' + midHaloR + ',' + midHaloG + ',' + midHaloB + ',' + Math.min(1, 0.18 * purkinjeDim).toFixed(3) + ')');
-    coreGrad.addColorStop(1, 'rgba(26, 15, 36, 0)');
-    ctx.fillStyle = coreGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, coreR, 0, Math.PI * 2);
-    ctx.fill();
+    var coreKey = [coreMidR, coreMidG, coreMidB, midHaloR, midHaloG, midHaloB, Math.round(purkinjeDim * 20)].join(':');
+    var coreSprite = cachedRadialSprite('core', coreKey, 256, [
+      [0, 'rgba(255, 250, 240, 1)'],
+      [0.30, 'rgba(' + coreMidR + ',' + coreMidG + ',' + coreMidB + ',0.79)'],
+      [0.68, 'rgba(' + midHaloR + ',' + midHaloG + ',' + midHaloB + ',0.31)'],
+      [1, 'rgba(26, 15, 36, 0)']
+    ]);
+    ctx.save(); ctx.globalAlpha = Math.min(1, 0.58 * purkinjeDim);
+    ctx.drawImage(coreSprite, cx - coreR, cy - coreR, coreR * 2, coreR * 2);
+    ctx.restore();
 
     ctx.beginPath();
     ctx.arc(cx, cy, Math.max(1.5, minDim * 0.0025), 0, Math.PI * 2);
@@ -1467,7 +1669,9 @@
       paraLayer.style.visibility = 'hidden';
     }
 
-    if (!isPaused) rafId = window.requestAnimationFrame(render);
+    frameRenderMs = performance.now() - frameStart;
+    renderHudDiagnostics(frameMs > 0 ? 1000 / Math.max(0.1, frameMs) : 0, frameRenderMs);
+    if (!isPaused && !document.hidden) rafId = window.requestAnimationFrame(render);
   }
 
   function updateIntentionText(val, skipSave) {
@@ -1574,14 +1778,20 @@
       if (audioEnabled && audioCtx && masterGain && audioCtx.state === 'running') {
         var pauseNow = audioCtx.currentTime;
         masterGain.gain.cancelScheduledValues(pauseNow);
-        masterGain.gain.setValueAtTime(masterGain.gain.value, pauseNow);
-        masterGain.gain.linearRampToValueAtTime(0.0001, pauseNow + 0.35);
+        masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), pauseNow);
+        masterGain.gain.exponentialRampToValueAtTime(0.0001, pauseNow + 0.35);
+        if (audioSuspendTimer) clearTimeout(audioSuspendTimer);
+        audioSuspendTimer = setTimeout(function() {
+          audioSuspendTimer = 0;
+          if (isPaused && audioEnabled && audioCtx && audioCtx.state === 'running') audioCtx.suspend().catch(function() {});
+        }, 420);
       }
     } else {
+      if (audioSuspendTimer) { clearTimeout(audioSuspendTimer); audioSuspendTimer = 0; }
       btnToggle.title = 'Сеанс запущен.';
       btnToggle.classList.add('active');
-      lastTime = Date.now();
-      rafId = requestAnimationFrame(render);
+      lastTime = performance.now();
+      if (!rafId && !document.hidden) rafId = requestAnimationFrame(render);
       scheduleEyeInference();
       if (audioEnabled && htmlAudio && htmlAudio.paused) {
         var sessionResume = htmlAudio.play();
@@ -1592,11 +1802,16 @@
           });
         }
       }
-      if (audioEnabled && audioCtx && masterGain && audioCtx.state === 'running') {
-        var resumeNow = audioCtx.currentTime;
-        masterGain.gain.cancelScheduledValues(resumeNow);
-        masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), resumeNow);
-        masterGain.gain.linearRampToValueAtTime(soundLevel, resumeNow + 0.65);
+      if (audioEnabled && audioCtx && masterGain) {
+        var resumePromiseFromPause = audioCtx.resume();
+        resumePromiseFromPause.then(function() {
+          if (!isPaused && audioEnabled && audioCtx && masterGain && audioCtx.state === 'running') {
+            var resumeNow = audioCtx.currentTime;
+            masterGain.gain.cancelScheduledValues(resumeNow);
+            masterGain.gain.setValueAtTime(0.0001, resumeNow);
+            masterGain.gain.linearRampToValueAtTime(soundLevel, resumeNow + 0.65);
+          }
+        }).catch(function() {});
       }
     }
   });
@@ -1615,7 +1830,7 @@
 
   btnCamera.addEventListener('click', function(e) {
     e.stopPropagation();
-    if (eyeTrackingActive || eyeCameraStream) stopEyeTracking();
+    if (eyeTrackingActive || eyeCameraStream || eyeModelLoading) stopEyeTracking();
     else startEyeTracking();
   });
 
@@ -1715,9 +1930,24 @@
 
     if (isPaused) {
       isPaused = false;
+      if (audioSuspendTimer) { clearTimeout(audioSuspendTimer); audioSuspendTimer = 0; }
       btnToggle.textContent = 'Пауза';
       btnToggle.classList.add('active');
-      lastTime = Date.now();
+      lastTime = performance.now();
+      if (!rafId && !document.hidden) rafId = requestAnimationFrame(render);
+      if (eyeTrackingActive) scheduleEyeInference();
+      if (audioEnabled && audioCtx) {
+        var resetResumePromise = audioCtx.resume();
+        resetResumePromise.then(function() {
+          if (!isPaused && audioEnabled && masterGain && audioCtx.state === 'running') {
+            var rt = audioCtx.currentTime;
+            masterGain.gain.cancelScheduledValues(rt);
+            masterGain.gain.setValueAtTime(0.0001, rt);
+            masterGain.gain.linearRampToValueAtTime(soundLevel, rt + 0.65);
+          }
+        }).catch(function() {});
+      }
+      if (audioEnabled && htmlAudio && htmlAudio.paused) htmlAudio.play().catch(function() {});
     }
   });
 
@@ -1727,7 +1957,7 @@
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
     } else if (!isPaused) {
-      lastTime = Date.now();
+      lastTime = performance.now();
       if (!rafId) rafId = requestAnimationFrame(render);
       scheduleEyeInference();
     }
@@ -1735,11 +1965,25 @@
 
   window.addEventListener('pagehide', stopEyeTracking);
 
+  diagToggle.addEventListener('click', function(e) { e.stopPropagation(); diagPanel.hidden = !diagPanel.hidden; });
+  diagPanel.addEventListener('click', function(e) { e.stopPropagation(); });
+
   paraLayer.style.fontSize = customFontSize + 'px';
   loadSettings();
   rafId = window.requestAnimationFrame(render);
   scheduleHudHide();
 })();
 </script>
+
+<button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
+<div id="pa-diagnostics" hidden aria-live="off">
+  <div class="diag-row"><span>FPS</span><b id="pa-diag-fps">—</b></div>
+  <div class="diag-row"><span>Frame ms</span><b id="pa-diag-frame">—</b></div>
+  <div class="diag-row"><span>Detect ms</span><b id="pa-diag-detect">—</b></div>
+  <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
+  <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
+  <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
+</div>
+
 </body>
 </html>
