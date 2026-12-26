@@ -330,7 +330,7 @@
 <script>
 (function() {
   var canvas = document.getElementById('abyss-canvas');
-  var ctx = canvas.getContext('2d');
+  var ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
   var paraLayer = document.getElementById('parafoveal-layer');
 
   var hud = document.getElementById('hud');
@@ -863,7 +863,9 @@
   function resize() {
     width = window.innerWidth || document.documentElement.clientWidth || 428;
     height = window.innerHeight || document.documentElement.clientHeight || 926;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // iPhone 13 Pro Max reports DPR 3; cap the backing store to reduce pixel work.
+    // CSS dimensions remain unchanged, so the composition and controls keep their layout.
+    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -930,7 +932,7 @@
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     // Неравномерно рассеянные пятна: радиус и угол намеренно не образуют окружность.
-    for (var i = 0; i < 26; i++) {
+    for (var i = 0; i < 18; i++) {
       var seed = i * 127.1 + layer * 311.7;
       var n1 = (Math.sin(seed) * 43758.5453) % 1;
       var n2 = (Math.sin(seed * 1.73 + 19.19) * 24634.6345) % 1;
@@ -995,7 +997,7 @@
     try {
       eyeCameraStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 15 } }
+        video: { facingMode: 'user', width: { ideal: 384 }, height: { ideal: 288 }, frameRate: { ideal: 12, max: 12 } }
       });
       eyeVideo = document.createElement('video');
       eyeVideo.setAttribute('playsinline', '');
@@ -1044,13 +1046,19 @@
   }
 
   function processEyeFrame(timestamp) {
+    // Safari suspends requestAnimationFrame in background; this guard also avoids stale work on resume.
+    if (document.hidden) {
+      if (eyeTrackingActive) requestAnimationFrame(processEyeFrame);
+      return;
+    }
     if (!eyeTrackingActive || !faceLandmarker || !eyeVideo || eyeVideo.readyState < 2) {
       if (eyeTrackingActive) requestAnimationFrame(processEyeFrame);
       return;
     }
-    if (timestamp - eyeLastInference < 90) { requestAnimationFrame(processEyeFrame); return; }
+    if (timestamp - eyeLastInference < 120) { requestAnimationFrame(processEyeFrame); return; }
     eyeLastInference = timestamp;
     try {
+      // MediaPipe VIDEO inference is synchronous here; this conservative cadence limits main-thread stalls.
       var result = faceLandmarker.detectForVideo(eyeVideo, timestamp);
       var lm = result && result.faceLandmarks && result.faceLandmarks[0];
       if (!lm) {
@@ -1260,7 +1268,7 @@
       }
     }
 
-    var desiredCount = Math.round(46 + depthLevel * 190);
+    var desiredCount = Math.min(150, Math.round(46 + depthLevel * 150));
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
 
