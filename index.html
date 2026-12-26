@@ -930,7 +930,7 @@
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     // Неравномерно рассеянные пятна: радиус и угол намеренно не образуют окружность.
-    for (var i = 0; i < 38; i++) {
+    for (var i = 0; i < 26; i++) {
       var seed = i * 127.1 + layer * 311.7;
       var n1 = (Math.sin(seed) * 43758.5453) % 1;
       var n2 = (Math.sin(seed * 1.73 + 19.19) * 24634.6345) % 1;
@@ -995,7 +995,7 @@
     try {
       eyeCameraStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15, max: 24 } }
+        video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 15 } }
       });
       eyeVideo = document.createElement('video');
       eyeVideo.setAttribute('playsinline', '');
@@ -1048,7 +1048,7 @@
       if (eyeTrackingActive) requestAnimationFrame(processEyeFrame);
       return;
     }
-    if (timestamp - eyeLastInference < 75) { requestAnimationFrame(processEyeFrame); return; }
+    if (timestamp - eyeLastInference < 90) { requestAnimationFrame(processEyeFrame); return; }
     eyeLastInference = timestamp;
     try {
       var result = faceLandmarker.detectForVideo(eyeVideo, timestamp);
