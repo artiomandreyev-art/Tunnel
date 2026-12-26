@@ -265,7 +265,7 @@
       <div class="eye-metric"><span>Моргание</span><strong id="eye-blink">—</strong></div>
       <div class="eye-metric"><span>Ирис (прокси)</span><strong id="eye-iris">—</strong></div>
     </div>
-    <div id="eye-note">Видео обрабатывается на устройстве. Для первой загрузки модели нужен интернет. Измеряется ориентировочный размер радужки, не зрачка.</div>
+    <div id="eye-note">Видео обрабатывается на устройстве. Цвет сцены зависит от устойчивости фиксации и положения/видимого размера радужки (прокси), а не от измерения зрачка. Для первой загрузки модели нужен интернет.</div>
   </div>
 
   <div class="hud-row">
@@ -358,6 +358,11 @@
   var eyeAdaptation = 0;
   var eyeAdaptationEnabled = false;
   var eyeAdaptationSmoothed = 0.5;
+  // Сглаженные визуальные сигналы для цветовой адаптации сцены.
+  var eyeGazePositionTarget = 0.5;
+  var eyeGazePositionSmoothed = 0.5;
+  var eyeIrisSizeTarget = 0.28;
+  var eyeIrisSizeSmoothed = 0.28;
   var eyeStableSince = 0;
   var tunnelStrength = 0;
 
@@ -865,7 +870,7 @@
     height = window.innerHeight || document.documentElement.clientHeight || 926;
     // iPhone 13 Pro Max reports DPR 3; cap the backing store to reduce pixel work.
     // CSS dimensions remain unchanged, so the composition and controls keep their layout.
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -932,7 +937,7 @@
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     // Неравномерно рассеянные пятна: радиус и угол намеренно не образуют окружность.
-    for (var i = 0; i < 18; i++) {
+    for (var i = 0; i < 12; i++) {
       var seed = i * 127.1 + layer * 311.7;
       var n1 = (Math.sin(seed) * 43758.5453) % 1;
       var n2 = (Math.sin(seed * 1.73 + 19.19) * 24634.6345) % 1;
@@ -997,7 +1002,7 @@
     try {
       eyeCameraStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: 'user', width: { ideal: 384 }, height: { ideal: 288 }, frameRate: { ideal: 12, max: 12 } }
+        video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 10, max: 10 } }
       });
       eyeVideo = document.createElement('video');
       eyeVideo.setAttribute('playsinline', '');
@@ -1055,7 +1060,7 @@
       if (eyeTrackingActive) requestAnimationFrame(processEyeFrame);
       return;
     }
-    if (timestamp - eyeLastInference < 120) { requestAnimationFrame(processEyeFrame); return; }
+    if (timestamp - eyeLastInference < 140) { requestAnimationFrame(processEyeFrame); return; }
     eyeLastInference = timestamp;
     try {
       // MediaPipe VIDEO inference is synchronous here; this conservative cadence limits main-thread stalls.
@@ -1064,6 +1069,8 @@
       if (!lm) {
         eyeFace.textContent = 'Не найдено'; eyeGaze.textContent = '—'; eyeIris.textContent = '—';
         eyeAdaptation = 0.5;
+        eyeGazePositionTarget = 0.5;
+        eyeIrisSizeTarget = 0.28;
         eyeStableSince = 0;
         eyeAdaptationSmoothed += (0.5 - eyeAdaptationSmoothed) * 0.08;
         setEyeStatus('Лицо не обнаружено · расположите телефон напротив лица');
@@ -1090,6 +1097,9 @@
         eyeBlink.textContent = eyeBlinkCount + '/мин';
         var irisDiameterProxy = (eyeDistance(lm[469], lm[471]) / Math.max(0.0001, leftEyeWidth) + eyeDistance(lm[474], lm[476]) / Math.max(0.0001, rightEyeWidth)) / 2;
         eyeIris.textContent = (irisDiameterProxy * 100).toFixed(1) + '% ширины глаза';
+        // Положение радужки и её видимый размер — только визуальные прокси, не измерение зрачка.
+        eyeGazePositionTarget = Math.max(0, Math.min(1, gazeRatio));
+        eyeIrisSizeTarget = Math.max(0.12, Math.min(0.48, irisDiameterProxy));
         eyeGazeHistory.push(gazeRatio);
         if (eyeGazeHistory.length > 24) eyeGazeHistory.shift();
         var mean = eyeGazeHistory.reduce(function(a,b){ return a+b; }, 0) / eyeGazeHistory.length;
@@ -1141,6 +1151,15 @@
     var gazeAdaptationFactor = (eyeTrackingActive && eyeAdaptationEnabled) ? lerp(0.97, 1.03, eyeAdaptationSmoothed) : 1.0;
     var adaptedFlowSpeed = effectiveFlowSpeed * gazeAdaptationFactor;
 
+    // Сглаживание цветовых управляющих сигналов выполняется в render, не в цикле камеры.
+    var colorTracking = eyeTrackingActive && eyeAdaptationEnabled;
+    var colorEase = Math.min(1, dt * 2.2);
+    eyeGazePositionSmoothed += (eyeGazePositionTarget - eyeGazePositionSmoothed) * colorEase;
+    eyeIrisSizeSmoothed += (eyeIrisSizeTarget - eyeIrisSizeSmoothed) * colorEase;
+    var gazeHue = 195 + eyeGazePositionSmoothed * 118 + (eyeIrisSizeSmoothed - 0.28) * 105;
+    gazeHue = (gazeHue % 360 + 360) % 360;
+    var gazeColorStrength = colorTracking ? (0.08 + 0.22 * eyeAdaptationSmoothed) : 0;
+
     if (!hud.classList.contains('hidden')) {
       var pName = 'I · Фиксация';
       if (simTime >= 780) pName = 'IV · Возвращение';
@@ -1184,10 +1203,12 @@
     // Центральная глубина проявляется только вместе с устойчивой фиксацией.
     var bgGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxDim * 0.78);
     var baseGlow = Math.round(5 + 10 * tunnelStrength);
-    bgGrad.addColorStop(0, 'rgb(' + baseGlow + ',' + (7 + Math.round(9 * tunnelStrength)) + ',' + (13 + Math.round(26 * tunnelStrength)) + ')');
-    bgGrad.addColorStop(0.35, '#03050B');
-    bgGrad.addColorStop(0.75, '#03050B');
-    bgGrad.addColorStop(1, '#03050B');
+    var bgHueColor = 'hsl(' + gazeHue.toFixed(1) + ', 66%, ' + (8 + 5 * eyeAdaptationSmoothed).toFixed(1) + '%)';
+    var bgEdgeColor = colorTracking ? 'hsl(' + gazeHue.toFixed(1) + ', 58%, 3.2%)' : '#03050B';
+    bgGrad.addColorStop(0, colorTracking ? bgHueColor : ('rgb(' + baseGlow + ',' + (7 + Math.round(9 * tunnelStrength)) + ',' + (13 + Math.round(26 * tunnelStrength)) + ')'));
+    bgGrad.addColorStop(0.35, bgEdgeColor);
+    bgGrad.addColorStop(0.75, bgEdgeColor);
+    bgGrad.addColorStop(1, bgEdgeColor);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, height);
 
@@ -1353,6 +1374,16 @@
     ctx.arc(cx, cy, Math.max(1.5, minDim * 0.0025), 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(255, 252, 244, ' + Math.min(1, 0.62 * purkinjeDim).toFixed(3) + ')';
     ctx.fill();
+
+    // Мягкая цветовая вуаль перекрашивает всю сцену, не создавая вспышек.
+    // Оттенок следует за положением радужки; сила — за устойчивостью фиксации.
+    if (colorTracking && gazeColorStrength > 0.01) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'soft-light';
+      ctx.fillStyle = 'hsla(' + gazeHue.toFixed(1) + ', 78%, 54%, ' + gazeColorStrength.toFixed(3) + ')';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
 
     if (userIntention.length > 0) {
       var immediateFade = Math.min(1.0, (simTime - intentionSetTime) / 2.5);
