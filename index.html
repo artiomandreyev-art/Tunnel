@@ -410,6 +410,14 @@
   var particles = [];
   var simTime = 0;
   var lastTime = Date.now();
+  var rafId = 0;
+  var eyeInferenceTimer = 0;
+  var lastVideoTime = -1;
+  var qualityScale = 1;
+  var frameAvgMs = 16.7;
+  var lowFpsSince = 0;
+  var recoverySince = 0;
+  var audioSuspendTimer = 0;
   var hideTimer = null;
 
   var wakeLockObj = null;
@@ -667,6 +675,7 @@
   }
 
   async function startAudio() {
+    if (audioSuspendTimer) { clearTimeout(audioSuspendTimer); audioSuspendTimer = 0; }
     if (!ensureAudioContext()) {
       if (!ensureHtmlAudio()) { setAudioButton('Звук: недоступен', false); return; }
       try {
@@ -738,7 +747,12 @@
         var now = audioCtx.currentTime;
         masterGain.gain.cancelScheduledValues(now);
         masterGain.gain.setValueAtTime(masterGain.gain.value, now);
-        masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.45);
+        masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+        if (audioSuspendTimer) clearTimeout(audioSuspendTimer);
+        audioSuspendTimer = setTimeout(function() {
+          audioSuspendTimer = 0;
+          if (!audioEnabled && audioCtx && audioCtx.state === 'running') audioCtx.suspend().catch(function() {});
+        }, 520);
       } catch (e) {}
     }
     audioEnabled = false;
@@ -849,7 +863,7 @@
         customFontSize = parseInt(savedFont, 10);
         inpFontSize.value = customFontSize;
         valFontSize.textContent = customFontSize + ' px';
-        window.addEventListener('pagehide', stopEyeTracking);
+
 
   paraLayer.style.fontSize = customFontSize + 'px';
       }
@@ -870,7 +884,7 @@
     height = window.innerHeight || document.documentElement.clientHeight || 926;
     // iPhone 13 Pro Max reports DPR 3; cap the backing store to reduce pixel work.
     // CSS dimensions remain unchanged, so the composition and controls keep their layout.
-    dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -926,43 +940,72 @@
   }
 
   // Дыхательная дымка: рассеянные облачные фрагменты без читаемого кольцевого контура.
+  // Статические текстуры дымки создаются один раз; в кадре выполняется только drawImage.
+  var breathSprites = null;
+  var lensSprite = null;
+  var hazeSprite = null;
+  function makeSoftSprite(rgb, size, innerAlpha, middleAlpha) {
+    var c = document.createElement('canvas');
+    c.width = c.height = size;
+    var g = c.getContext('2d');
+    var r = size * 0.49;
+    var grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, r);
+    grad.addColorStop(0, 'rgba(' + rgb + ',' + innerAlpha + ')');
+    grad.addColorStop(0.42, 'rgba(' + rgb + ',' + middleAlpha + ')');
+    grad.addColorStop(1, 'rgba(' + rgb + ',0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    return c;
+  }
+  function initBreathSprites() {
+    if (breathSprites) return;
+    breathSprites = [
+      makeSoftSprite('185,201,223', 128, 0.78, 0.34),
+      makeSoftSprite('141,174,211', 128, 0.78, 0.34),
+      makeSoftSprite('105,117,169', 128, 0.78, 0.34)
+    ];
+    hazeSprite = makeSoftSprite('91,112,163', 256, 1.0, 0.42);
+    var lc = document.createElement('canvas'); lc.width = lc.height = 256;
+    var lg = lc.getContext('2d');
+    var lgrad = lg.createRadialGradient(128, 128, 56, 128, 128, 126);
+    lgrad.addColorStop(0, 'rgba(0,0,0,0)');
+    lgrad.addColorStop(0.38, 'rgba(19,27,51,0.28)');
+    lgrad.addColorStop(0.67, 'rgba(67,82,130,0.95)');
+    lgrad.addColorStop(0.86, 'rgba(25,34,65,0.70)');
+    lgrad.addColorStop(1, 'rgba(2,4,10,0)');
+    lg.fillStyle = lgrad; lg.fillRect(0, 0, 256, 256);
+    lensSprite = lc;
+  }
+  initBreathSprites();
   function drawBreathCloud(x, y, radius, progress, layer, strength, dim) {
     if (radius < 1 || progress <= 0) return;
-    var palette = layer === 0 ? [185, 201, 223] : (layer === 1 ? [141, 174, 211] : [105, 117, 169]);
     var fadeIn = smoothstep(0.025, 0.24, progress);
     var fadeOut = 1 - smoothstep(0.76, 1.0, progress);
     var envelope = fadeIn * fadeOut * strength * dim;
     if (envelope <= 0.001) return;
     var phase = progress * 2.4 + layer * 1.91;
+    var sprite = breathSprites[layer] || breathSprites[0];
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    // Неравномерно рассеянные пятна: радиус и угол намеренно не образуют окружность.
     for (var i = 0; i < 12; i++) {
       var seed = i * 127.1 + layer * 311.7;
-      var n1 = (Math.sin(seed) * 43758.5453) % 1;
-      var n2 = (Math.sin(seed * 1.73 + 19.19) * 24634.6345) % 1;
-      n1 = Math.abs(n1); n2 = Math.abs(n2);
-      var angle = (i * 2.399963 + n1 * 1.8 + phase * (0.12 + n2 * 0.08));
+      var n1 = Math.abs((Math.sin(seed) * 43758.5453) % 1);
+      var n2 = Math.abs((Math.sin(seed * 1.73 + 19.19) * 24634.6345) % 1);
+      var angle = i * 2.399963 + n1 * 1.8 + phase * (0.12 + n2 * 0.08);
       var radial = radius * (0.58 + n2 * 0.78);
       var drift = Math.sin(phase + seed) * radius * 0.025;
       var px = x + Math.cos(angle) * radial + drift;
       var py = y + Math.sin(angle) * radial * (0.72 + n1 * 0.48) - drift * 0.6;
       var blob = Math.max(5, Math.min(42, radius * (0.035 + n1 * 0.055)));
-      var a = envelope * (0.010 + n2 * 0.022);
-      var grad = ctx.createRadialGradient(px, py, 0, px, py, blob * 2.6);
-      grad.addColorStop(0, 'rgba(' + palette.join(',') + ',' + (a * 0.78).toFixed(4) + ')');
-      grad.addColorStop(0.42, 'rgba(' + palette.join(',') + ',' + (a * 0.34).toFixed(4) + ')');
-      grad.addColorStop(1, 'rgba(' + palette.join(',') + ',0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(px, py, blob * 2.6, 0, Math.PI * 2); ctx.fill();
+      var alpha = envelope * (0.010 + n2 * 0.022);
+      var size = blob * 5.2;
+      ctx.globalAlpha = Math.min(0.22, alpha * 1.15);
+      ctx.drawImage(sprite, px - size / 2, py - size / 2, size, size);
     }
-    // Широкая атмосферная вуаль без замкнутого светового края.
-    var haze = ctx.createRadialGradient(x, y, radius * 0.18, x, y, radius * 1.42);
-    haze.addColorStop(0, 'rgba(' + palette.join(',') + ',0)');
-    haze.addColorStop(0.48, 'rgba(' + palette.join(',') + ',0)');
-    haze.addColorStop(0.72, 'rgba(' + palette.join(',') + ',' + (0.010 * envelope).toFixed(4) + ')');
-    haze.addColorStop(1, 'rgba(' + palette.join(',') + ',0)');
-    ctx.fillStyle = haze; ctx.beginPath(); ctx.arc(x, y, radius * 1.42, 0, Math.PI * 2); ctx.fill();
+    // Широкая вуаль — тот же спрайт, растянутый без новых градиентов.
+    ctx.globalAlpha = Math.min(0.10, 0.018 * envelope);
+    var hazeSize = radius * 2.84;
+    ctx.drawImage(sprite, x - hazeSize / 2, y - hazeSize / 2, hazeSize, hazeSize);
     ctx.restore();
   }
 
@@ -970,13 +1013,20 @@
     if (eyeStatus) eyeStatus.textContent = message;
   }
 
-  function stopEyeTracking() {
+  async function stopEyeTracking() {
     eyeTrackingActive = false;
+    if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
     if (eyeCameraStream) {
       eyeCameraStream.getTracks().forEach(function(track) { try { track.stop(); } catch (e) {} });
       eyeCameraStream = null;
     }
-    if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} }
+    if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} eyeVideo = null; }
+    var oldLandmarker = faceLandmarker;
+    faceLandmarker = null;
+    if (oldLandmarker && typeof oldLandmarker.close === 'function') {
+      try { await oldLandmarker.close(); } catch (closeError) { console.warn('MediaPipe close:', closeError); }
+    }
+    lastVideoTime = -1;
     btnCamera.textContent = 'Камера: Выкл';
     btnCamera.classList.remove('active');
     setEyeStatus(eyeAdaptationEnabled ? 'Камера отключена · автоподстройка приостановлена' : 'Камера отключена');
@@ -1034,7 +1084,7 @@
       btnCamera.classList.add('active');
       setEyeStatus('Отслеживание активно · анализ выполняется на устройстве');
       eyeLastInference = 0;
-      requestAnimationFrame(processEyeFrame);
+      scheduleEyeInference();
     } catch (err) {
       var msg = err && err.name ? err.name : 'ошибка';
       var detail = err && err.message ? err.message : '';
@@ -1043,27 +1093,38 @@
         eyeCameraStream.getTracks().forEach(function(track) { try { track.stop(); } catch (e) {} });
         eyeCameraStream = null;
       }
-      if (eyeVideo) { try { eyeVideo.srcObject = null; } catch (e) {} }
+      if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} eyeVideo = null; }
+      if (faceLandmarker && typeof faceLandmarker.close === 'function') {
+        var failedLandmarker = faceLandmarker; faceLandmarker = null;
+        try { await failedLandmarker.close(); } catch (closeError) { console.warn('MediaPipe cleanup:', closeError); }
+      }
     } finally {
       eyeModelLoading = false;
       btnCamera.disabled = false;
     }
   }
 
-  function processEyeFrame(timestamp) {
-    // Safari suspends requestAnimationFrame in background; this guard also avoids stale work on resume.
-    if (document.hidden) {
-      if (eyeTrackingActive) requestAnimationFrame(processEyeFrame);
+  function scheduleEyeInference() {
+    if (eyeInferenceTimer) clearTimeout(eyeInferenceTimer);
+    if (!eyeTrackingActive || isPaused || document.hidden) return;
+    eyeInferenceTimer = setTimeout(processEyeFrame, 135);
+  }
+  function processEyeFrame() {
+    eyeInferenceTimer = 0;
+    if (!eyeTrackingActive || isPaused || document.hidden || !faceLandmarker || !eyeVideo || eyeVideo.readyState < 2) {
+      scheduleEyeInference();
       return;
     }
-    if (!eyeTrackingActive || !faceLandmarker || !eyeVideo || eyeVideo.readyState < 2) {
-      if (eyeTrackingActive) requestAnimationFrame(processEyeFrame);
+    var videoTime = eyeVideo.currentTime;
+    if (!isFinite(videoTime) || videoTime === lastVideoTime) {
+      scheduleEyeInference();
       return;
     }
-    if (timestamp - eyeLastInference < 140) { requestAnimationFrame(processEyeFrame); return; }
-    eyeLastInference = timestamp;
+    lastVideoTime = videoTime;
+    var timestamp = performance.now();
     try {
-      // MediaPipe VIDEO inference is synchronous here; this conservative cadence limits main-thread stalls.
+      // Синхронный MediaPipe остаётся на главном потоке ради совместимости iOS Safari,
+      // но запускается отдельным таймером, а не в rAF.
       var result = faceLandmarker.detectForVideo(eyeVideo, timestamp);
       var lm = result && result.faceLandmarks && result.faceLandmarks[0];
       if (!lm) {
@@ -1121,13 +1182,27 @@
     } catch (err) {
       setEyeStatus('Ошибка анализа кадров: ' + (err && err.message ? err.message : 'неизвестная ошибка'));
     }
-    requestAnimationFrame(processEyeFrame);
+    scheduleEyeInference();
   }
 
   function render() {
     var now = Date.now();
     var dt = Math.min((now - lastTime) / 1000, 0.1);
     lastTime = now;
+    var frameMs = dt * 1000;
+    frameAvgMs = frameAvgMs * 0.90 + frameMs * 0.10;
+    var perfNow = performance.now();
+    if (frameAvgMs > 1000 / 45) {
+      recoverySince = 0;
+      if (!lowFpsSince) lowFpsSince = perfNow;
+      if (perfNow - lowFpsSince > 2000) qualityScale = 0.62;
+    } else {
+      lowFpsSince = 0;
+      if (qualityScale < 1) {
+        if (!recoverySince) recoverySince = perfNow;
+        if (perfNow - recoverySince > 5000) { qualityScale = 1; recoverySince = 0; }
+      }
+    }
 
     if (!isPaused) {
       simTime += dt;
@@ -1233,14 +1308,11 @@
     // после длительной фиксации. При отведении взгляда она растворяется.
     if (tunnelStrength > 0.001) {
       var lensAlpha = tunnelStrength;
-      var lensGrad = ctx.createRadialGradient(cx, cy, minDim * 0.22, cx, cy, minDim * 0.82);
-      lensGrad.addColorStop(0, 'rgba(0,0,0,0)');
-      lensGrad.addColorStop(0.38, 'rgba(19,27,51,' + (0.006 * lensAlpha).toFixed(4) + ')');
-      lensGrad.addColorStop(0.67, 'rgba(67,82,130,' + (0.022 * lensAlpha).toFixed(4) + ')');
-      lensGrad.addColorStop(0.86, 'rgba(25,34,65,' + (0.016 * lensAlpha).toFixed(4) + ')');
-      lensGrad.addColorStop(1, 'rgba(2,4,10,0)');
-      ctx.fillStyle = lensGrad;
-      ctx.fillRect(0, 0, width, height);
+      ctx.save();
+      ctx.globalAlpha = lensAlpha * 0.023;
+      var lensSize = minDim * 1.64;
+      ctx.drawImage(lensSprite, cx - lensSize / 2, cy - lensSize / 2, lensSize, lensSize);
+      ctx.restore();
 
       // Несимметричные боковые облака убирают ощущение идеальной окружности.
       var hazeBlobs = [
@@ -1249,15 +1321,14 @@
         [cx + minDim * 0.08, cy - minDim * 0.48, minDim * 0.28, 0.014],
         [cx - minDim * 0.12, cy + minDim * 0.49, minDim * 0.30, 0.013]
       ];
-      for (var hb = 0; hb < hazeBlobs.length; hb++) {
+      ctx.save();
+      for (var hb = 0; hb < (qualityScale < 0.75 ? 1 : hazeBlobs.length); hb++) {
         var h = hazeBlobs[hb];
-        var hg = ctx.createRadialGradient(h[0], h[1], 0, h[0], h[1], h[2]);
-        hg.addColorStop(0, 'rgba(91,112,163,' + (h[3] * lensAlpha).toFixed(4) + ')');
-        hg.addColorStop(0.58, 'rgba(54,70,118,' + (h[3] * 0.42 * lensAlpha).toFixed(4) + ')');
-        hg.addColorStop(1, 'rgba(20,27,52,0)');
-        ctx.fillStyle = hg;
-        ctx.fillRect(0, 0, width, height);
+        var hs = h[2] * 2;
+        ctx.globalAlpha = h[3] * lensAlpha;
+        ctx.drawImage(hazeSprite, h[0] - hs / 2, h[1] - hs / 2, hs, hs);
       }
+      ctx.restore();
     }
 
     var depthLevel = Math.max(0, Math.min(1, (bgSpeed - 0.4) / 2.1));
@@ -1289,7 +1360,7 @@
       }
     }
 
-    var desiredCount = Math.min(150, Math.round(46 + depthLevel * 150));
+    var desiredCount = Math.max(42, Math.round(Math.min(150, 46 + depthLevel * 150) * qualityScale));
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
 
@@ -1396,7 +1467,7 @@
       paraLayer.style.visibility = 'hidden';
     }
 
-    window.requestAnimationFrame(render);
+    if (!isPaused) rafId = window.requestAnimationFrame(render);
   }
 
   function updateIntentionText(val, skipSave) {
@@ -1407,7 +1478,8 @@
       intentionSetTime = simTime;
     }
     paraLayer.textContent = userIntention;
-    paraLayer.style.fontSize = customFontSize + 'px';
+  
+  paraLayer.style.fontSize = customFontSize + 'px';
     valIntMode.textContent = userIntention.length > 0 ? 'Установка: Активна' : 'Установка: Выкл';
     if (!skipSave) saveSettings();
   }
@@ -1492,6 +1564,8 @@
     isPaused = !isPaused;
     btnToggle.textContent = isPaused ? 'Старт' : 'Пауза';
     if (isPaused) {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
       btnToggle.classList.remove('active');
       btnToggle.title = 'Сеанс приостановлен.';
       if (audioEnabled && htmlAudio && !htmlAudio.paused) {
@@ -1507,6 +1581,8 @@
       btnToggle.title = 'Сеанс запущен.';
       btnToggle.classList.add('active');
       lastTime = Date.now();
+      rafId = requestAnimationFrame(render);
+      scheduleEyeInference();
       if (audioEnabled && htmlAudio && htmlAudio.paused) {
         var sessionResume = htmlAudio.play();
         if (sessionResume && typeof sessionResume.catch === 'function') {
@@ -1542,6 +1618,10 @@
     if (eyeTrackingActive || eyeCameraStream) stopEyeTracking();
     else startEyeTracking();
   });
+
+  btnAudio.addEventListener('pointerdown', function() {
+    if (audioCtx && audioEnabled && audioCtx.state !== 'running') audioCtx.resume().catch(function() {});
+  }, { passive: true });
 
   btnAudio.addEventListener('click', function(e) {
     e.stopPropagation();
@@ -1595,7 +1675,8 @@
   inpFontSize.addEventListener('input', function() {
     customFontSize = parseInt(inpFontSize.value, 10);
     valFontSize.textContent = customFontSize + ' px';
-    paraLayer.style.fontSize = customFontSize + 'px';
+  
+  paraLayer.style.fontSize = customFontSize + 'px';
     saveSettings();
   });
 
@@ -1640,9 +1721,23 @@
     }
   });
 
+
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden) {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
+    } else if (!isPaused) {
+      lastTime = Date.now();
+      if (!rafId) rafId = requestAnimationFrame(render);
+      scheduleEyeInference();
+    }
+  });
+
+  window.addEventListener('pagehide', stopEyeTracking);
+
   paraLayer.style.fontSize = customFontSize + 'px';
   loadSettings();
-  window.requestAnimationFrame(render);
+  rafId = window.requestAnimationFrame(render);
   scheduleHudHide();
 })();
 </script>
