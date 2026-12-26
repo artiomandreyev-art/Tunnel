@@ -332,6 +332,16 @@
   </div>
 </div>
 
+<button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
+<div id="pa-diagnostics" hidden aria-live="off">
+  <div class="diag-row"><span>FPS</span><b id="pa-diag-fps">—</b></div>
+  <div class="diag-row"><span>Frame ms</span><b id="pa-diag-frame">—</b></div>
+  <div class="diag-row"><span>Detect ms</span><b id="pa-diag-detect">—</b></div>
+  <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
+  <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
+  <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
+</div>
+
 <script>
 (function() {
   var canvas = document.getElementById('abyss-canvas');
@@ -1974,16 +1984,5 @@
   scheduleHudHide();
 })();
 </script>
-
-<button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
-<div id="pa-diagnostics" hidden aria-live="off">
-  <div class="diag-row"><span>FPS</span><b id="pa-diag-fps">—</b></div>
-  <div class="diag-row"><span>Frame ms</span><b id="pa-diag-frame">—</b></div>
-  <div class="diag-row"><span>Detect ms</span><b id="pa-diag-detect">—</b></div>
-  <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
-  <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
-  <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
-</div>
-
 </body>
 </html>
