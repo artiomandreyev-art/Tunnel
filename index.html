@@ -934,9 +934,10 @@
   function resize() {
     width = window.innerWidth || document.documentElement.clientWidth || 428;
     height = window.innerHeight || document.documentElement.clientHeight || 926;
-    // iPhone 13 Pro Max reports DPR 3; cap the backing store to reduce pixel work.
-    // CSS dimensions remain unchanged, so the composition and controls keep their layout.
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Camera inference shares the main thread/GPU budget on iPhone.
+    // DPR 1.25 reduces backing-store pixels by about 61% versus DPR 2.0.
+    // CSS dimensions remain unchanged, so layout and existing element IDs are preserved.
+    dpr = Math.min(window.devicePixelRatio || 1, eyeTrackingActive ? 1.25 : 2);
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -966,7 +967,9 @@
       chaosAmp: 14 + Math.random() * 24,
       baseSize: 0.6 + Math.random() * 0.7,
       maxAlpha: 0.22 + Math.random() * 0.26,
-      isGold: Math.random() > 0.4
+      isGold: Math.random() > 0.4,
+      lastX: null,
+      lastY: null
     };
   }
 
@@ -1071,6 +1074,7 @@
     isCameraDesired = false;
     eyeModelLoading = false;
     eyeTrackingActive = false;
+    resize();
     if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
     var oldStream = eyeCameraStream;
     eyeCameraStream = null;
@@ -1171,6 +1175,7 @@
       faceLandmarker = pendingLandmarker;
       pendingLandmarker = null;
       eyeTrackingActive = true;
+      resize();
       btnCamera.textContent = 'Камера: Вкл';
       btnCamera.classList.add('active');
       setEyeStatus('Отслеживание активно · анализ выполняется на устройстве');
@@ -1183,6 +1188,7 @@
       if (pendingStream) pendingStream.getTracks().forEach(function(track) { try { track.stop(); } catch (e) {} });
       if (currentToken === cameraSessionToken) {
         eyeTrackingActive = false;
+        resize();
         isCameraDesired = false;
         eyeCameraStream = null;
         if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} eyeVideo = null; }
@@ -1246,6 +1252,7 @@
         faceLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
       }
       eyeTrackingActive = true;
+      resize();
       btnCamera.textContent = 'Камера: Вкл';
       btnCamera.classList.add('active');
       setEyeStatus('Отслеживание активно · анализ выполняется на устройстве');
@@ -1273,7 +1280,7 @@
   function scheduleEyeInference() {
     if (eyeInferenceTimer) clearTimeout(eyeInferenceTimer);
     if (!eyeTrackingActive || isPaused || document.hidden) return;
-    eyeInferenceTimer = setTimeout(processEyeFrame, 135);
+    eyeInferenceTimer = setTimeout(processEyeFrame, 170);
   }
   function processEyeFrame() {
     eyeInferenceTimer = 0;
@@ -1385,48 +1392,55 @@
     scheduleEyeInference();
   }
 
-  function updateDynamicQuality(now, frameDeltaMs) {
-    // DQS оценивает полный интервал между rAF, включая блокировки main thread.
-    frameSamples.push({ t: now, ms: frameDeltaMs });
+  function updateDynamicQuality(now, renderDurationMs) {
+    // DQS samples only the synchronous render() body. MediaPipe detectForVideo()
+    // runs in its own timer callback and is never added to this measurement.
+    var cleanMs = Math.max(0, renderDurationMs || 0);
+    frameSamples.push({ t: now, ms: cleanMs });
     while (frameSamples.length && now - frameSamples[0].t > 3000) frameSamples.shift();
-    var sum = 0, sorted = [];
+
+    var sum = 0;
+    var sorted = [];
     for (var qi = 0; qi < frameSamples.length; qi++) {
       sum += frameSamples[qi].ms;
       sorted.push(frameSamples[qi].ms);
     }
-    frameAvgMs = frameSamples.length ? sum / frameSamples.length : frameDeltaMs;
+    frameAvgMs = frameSamples.length ? sum / frameSamples.length : cleanMs;
     sorted.sort(function(a, b) { return a - b; });
     var p90Index = Math.max(0, Math.ceil(sorted.length * 0.90) - 1);
-    var frameP90Ms = sorted.length ? sorted[p90Index] : frameDeltaMs;
+    var frameP90Ms = sorted.length ? sorted[p90Index] : cleanMs;
 
-    // Любой нормальный кадр строго сбрасывает серию последовательных лагов.
-    slowFrameStreak = frameDeltaMs > 33 ? slowFrameStreak + 1 : 0;
-    if (slowFrameStreak >= 3 && qualityLevel < 3) {
+    // 18 ms is the degradation threshold. A short streak is tolerated,
+    // and level changes are rate-limited to avoid cascading into EMERGENCY.
+    if (cleanMs > 18) {
+      slowFrameStreak++;
+      if (!lowFpsSince) lowFpsSince = now;
+    } else {
+      slowFrameStreak = 0;
+      if (frameAvgMs <= 17) lowFpsSince = 0;
+    }
+
+    var downgradeReady = slowFrameStreak >= 4 ||
+      (frameAvgMs > 18 && lowFpsSince && now - lowFpsSince >= 1500);
+
+    if (downgradeReady && qualityLevel < 3 &&
+        (!lowFpsSince || now - lowFpsSince >= 1000)) {
       qualityLevel++;
       slowFrameStreak = 0;
       lowFpsSince = now;
       recoverySince = 0;
-    } else if (frameAvgMs > (1000 / 45)) {
-      // detectForVideo() может дать одиночную задержку rAF; чистое тело Canvas
-      // ниже 10 мс не должно обнулять уже идущий интервал восстановления.
-      if (frameRenderMs >= 10) recoverySince = 0;
-      if (!lowFpsSince) lowFpsSince = now;
-      if (now - lowFpsSince >= 2000 && qualityLevel < 3) {
-        qualityLevel++;
-        lowFpsSince = now;
+    } else if (frameP90Ms < 15.5 && qualityLevel > 0) {
+      if (!recoverySince) recoverySince = now;
+      if (now - recoverySince >= 5000) {
+        qualityLevel--;
+        recoverySince = now;
+        lowFpsSince = 0;
+        slowFrameStreak = 0;
       }
-    } else {
-      lowFpsSince = 0;
-      // Восстановление не сбрасывается из-за одиночного редкого спайка;
-      // p90 за 3 с всё ещё реагирует на устойчивые задержки.
-      if (frameP90Ms < (1000 / 55) && qualityLevel > 0) {
-        if (!recoverySince) recoverySince = now;
-        if (now - recoverySince >= 4000) {
-          qualityLevel--;
-          recoverySince = now;
-        }
-      } else if (frameRenderMs >= 10) recoverySince = 0;
+    } else if (cleanMs > 18 || frameP90Ms >= 15.5) {
+      recoverySince = 0;
     }
+
     qualityScale = qualityScales[qualityLevel];
   }
 
@@ -1463,8 +1477,6 @@
     lastTime = now;
     var frameMs = dt * 1000; // полный интервал между вызовами requestAnimationFrame
     frameDeltaMsEma = frameDeltaMsEma === null ? frameMs : frameDeltaMsEma + 0.15 * (frameMs - frameDeltaMsEma);
-    updateDynamicQuality(perfNow, frameMs);
-    var frameStart = performance.now();
 
     if (!isPaused) {
       simTime += dt;
@@ -1554,6 +1566,7 @@
     var bgHueColor = 'hsl(' + (Math.round(gazeHue / 2) * 2).toFixed(1) + ', 66%, ' + (Math.round((8 + 5 * eyeAdaptationSmoothed) / 2) * 2).toFixed(1) + '%)';
     var bgEdgeColor = colorTracking ? 'hsl(' + (Math.round(gazeHue / 2) * 2).toFixed(1) + ', 58%, 3.2%)' : '#03050B';
     var bgCenterColor = colorTracking ? bgHueColor : ('rgb(' + baseGlow + ',' + (7 + Math.round(9 * tunnelStrength)) + ',' + (13 + Math.round(26 * tunnelStrength)) + ')');
+    var canvasRenderStart = performance.now();
     var bgKey = [Math.round(gazeHue / 2), Math.round(tunnelStrength * 20), Math.round(eyeAdaptationSmoothed * 20), colorTracking ? 1 : 0, width, height, dpr].join(':');
     var bgSprite = gradientCache.bg && gradientCache.bg.key === bgKey ? gradientCache.bg.canvas : null;
     if (!bgSprite) {
@@ -1589,20 +1602,23 @@
     }
     if (qualityLevel < 3) ctx.drawImage(depthSprite, 0, 0, width, height);
 
-    // Непрерывная перспектива тоннеля: все кадры используют готовый hazeSprite.
-    // Фаза z циклически проходит от дальней точки к краю; никаких градиентов в кадре.
+    // Optical-flow tunnel: cached lensSprite gates travel from the vanishing
+    // point toward the screen edge. No gradients or offscreen allocations per frame.
     if (tunnelStrength > 0.015) {
-      var tunnelTime = simTime * (0.10 + adaptedFlowSpeed * 0.075);
-      var ringCount = qualityLevel >= 2 ? 5 : 9;
+      var tunnelFlowRate = (0.08 + adaptedFlowSpeed * 0.22) * (1 - 0.55 * immersionIndex);
+      var baseZ = ((simTime * tunnelFlowRate) % 1 + 1) % 1;
+      var ringCount = qualityLevel === 3 ? 5 : 10;
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
       for (var tz = 0; tz < ringCount; tz++) {
-        var zPhase = ((tunnelTime + tz / ringCount) % 1 + 1) % 1;
-        var perspective = Math.pow(zPhase, 1.72);
-        var ringScale = 0.018 + perspective * 1.42;
-        var ringW = minDim * ringScale * 1.52;
-        var ringH = minDim * ringScale * 1.12;
-        var ringAlpha = tunnelStrength * (0.035 + 0.11 * immersionIndex) * (1 - zPhase * 0.42);
+        var z = (baseZ + tz / 10) % 1.0;
+        var perspective = Math.pow(z, 2.2);
+        var ringScale = 0.025 + perspective * 1.72;
+        var ringW = minDim * ringScale * 1.58;
+        var ringH = minDim * ringScale * 1.20;
+        var depthAlpha = Math.sin(z * Math.PI);
+        var ringAlpha = tunnelStrength * (0.12 + 0.16 * immersionIndex) * depthAlpha;
+        if (ringAlpha <= 0.001) continue;
         ctx.globalAlpha = ringAlpha;
         ctx.drawImage(lensSprite, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
       }
@@ -1666,7 +1682,7 @@
       }
     }
 
-    var desiredCount = qualityLevel === 3 ? 8 : Math.max(12, Math.round(Math.min(150, 46 + depthLevel * 150) * qualityScale));
+    var desiredCount = Math.max(24, Math.round(Math.min(150, 46 + depthLevel * 150) * qualityScale));
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
 
@@ -1696,8 +1712,22 @@
       var pr = Math.min(p.baseSize * Math.pow(scale, 1.12) * 1.15, 7.5);
       var fadeIn = Math.min(1, (1.0 - p.z) / 0.18);
       var fadeOut = Math.min(1, (p.z - 0.06) / 0.12);
-      var approachGlow = 0.55 + 0.85 * (1 - p.z);
-      var alpha = Math.max(0, Math.min(0.72, p.maxAlpha * fadeIn * fadeOut * purkinjeDim * approachGlow));
+      var approachGlow = 0.55 + 1.05 * (1 - p.z);
+      var alpha = Math.max(0, Math.min(0.78, p.maxAlpha * fadeIn * fadeOut * purkinjeDim * approachGlow));
+      // Short trails connect the previous and current projected positions.
+      // Since perspective is centered on (cx, cy), each trail follows a radial ray.
+      if (p.lastX !== null && p.lastY !== null && alpha > 0.012) {
+        ctx.beginPath();
+        ctx.moveTo(p.lastX, p.lastY);
+        ctx.lineTo(sx, sy);
+        ctx.strokeStyle = p.isGold
+          ? 'rgba(205, 218, 238, ' + Math.min(0.68, alpha * 0.92).toFixed(3) + ')'
+          : 'rgba(141, 201, 232, ' + Math.min(0.68, alpha * 0.92).toFixed(3) + ')';
+        ctx.lineWidth = Math.max(0.65, pr * 0.82);
+        ctx.stroke();
+      }
+      p.lastX = sx;
+      p.lastY = sy;
 
       ctx.beginPath();
       ctx.arc(sx, sy, pr, 0, Math.PI * 2);
@@ -1781,6 +1811,7 @@
       ctx.restore();
     }
 
+    frameRenderMs = performance.now() - canvasRenderStart; // только Canvas-сцена, без detectForVideo() и DOM
     if (userIntention.length > 0 && immersionIndex >= 0.55 && phaseReturn < 0.15) {
       var immediateFade = Math.min(1.0, (simTime - intentionSetTime) / 2.5);
       var depthBoost = 0.75 + 0.25 * smoothstep(60.0, 240.0, simTime);
@@ -1795,8 +1826,8 @@
       paraLayer.style.visibility = 'hidden';
     }
 
-    frameRenderMs = performance.now() - frameStart; // только синхронное тело render()
     renderMsEma = renderMsEma === null ? frameRenderMs : renderMsEma + 0.20 * (frameRenderMs - renderMsEma);
+    updateDynamicQuality(performance.now(), frameRenderMs);
     renderHudDiagnostics(frameMs > 0 ? 1000 / Math.max(0.1, frameMs) : 0, renderMsEma);
     if (!isPaused && !document.hidden) rafId = window.requestAnimationFrame(render);
   }
