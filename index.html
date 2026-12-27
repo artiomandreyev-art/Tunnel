@@ -166,72 +166,9 @@
     font-size: 11px;
   }
 
-  .sliders {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px 16px;
-  }
-
-  @media (max-width: 540px) {
-    .sliders {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  .control-item {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .control-label {
-    display: flex;
-    justify-content: space-between;
-    font-size: 11px;
-    color: #a69bb3;
-  }
-
-  .control-label span:last-child {
-    color: #f2ece1;
-  }
-
-  input[type="range"] {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 100%;
-    height: 6px;
-    background: rgba(255, 255, 255, 0.16);
-    border-radius: 3px;
-    outline: none;
-  }
-
-  input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    background: #8DC9E8;
-    cursor: pointer;
-  }
-
-  #eye-panel {
-    display: none;
-    flex-direction: column;
-    gap: 7px;
-    padding: 10px 11px;
-    border: 1px solid rgba(141,201,232,.28);
-    border-radius: 12px;
-    background: rgba(3,8,18,.82);
-    color: #cbd9e9;
-    font-size: 11px;
-    line-height: 1.4;
-  }
-  #eye-panel.visible { display: flex; }
-  #eye-status { color: #8dc9e8; font-weight: 600; }
-  .eye-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 12px; }
-  .eye-metric { display: flex; justify-content: space-between; gap: 8px; }
-  .eye-metric strong { color: #f1eee8; font-weight: 600; }
+  .hud-main-controls { width: 100%; justify-content: space-between; }
+  .hud-main-controls button { flex: 1 1 0; min-width: 0; padding: 9px 7px; }
+  .intention-box[hidden] { display: none; }
   #btn-camera.active { border-color: #8dc9e8; background: rgba(82,111,155,.28); }
 
 
@@ -248,39 +185,14 @@
 
 <div id="hud">
   <div class="hud-row">
-    <div class="btn-group">
+    <div class="btn-group hud-main-controls">
       <button id="btn-toggle" class="active">Пауза</button>
       <button id="btn-audio">Звук: Выкл</button>
-      <button id="btn-audio-test">Тест звука</button>
       <button id="btn-camera">Камера: Выкл</button>
-      <button id="btn-adaptive" aria-pressed="false">Подстройка: Выкл</button>
-      <button id="btn-auto-words" aria-pressed="false">АВТОСЛОВА: ВЫКЛ</button>
-      <div id="audio-diagnostic" role="status" aria-live="polite" style="font-size:12px;line-height:1.35;opacity:.9;margin-top:6px;max-width:100%;overflow-wrap:anywhere">Диагностика аудио: ожидание теста</div>
-      <button id="btn-wake">Экран: Авто</button>
-      <button id="btn-reset">Сброс</button>
+      <button id="btn-words" aria-expanded="false">Слова</button>
     </div>
-    <button id="btn-hide">Скрыть</button>
   </div>
-
-  <div id="eye-panel" aria-live="polite">
-    <div id="eye-status">Камера не подключена</div>
-    <div class="eye-metrics">
-      <div class="eye-metric"><span>Лицо</span><strong id="eye-face">—</strong></div>
-      <div class="eye-metric"><span>Фиксация</span><strong id="eye-gaze">—</strong></div>
-      <div class="eye-metric"><span>Моргание</span><strong id="eye-blink">—</strong></div>
-      <div class="eye-metric"><span>Ирис (прокси)</span><strong id="eye-iris">—</strong></div>
-      <div class="eye-metric"><span>Immersion</span><strong id="eye-immersion">0%</strong></div>
-    </div>
-    <div id="pa-color-channels" style="font-size:11px;line-height:1.45;opacity:.82;margin-top:5px;color:#c9d8f4">Ядро: Сталь · Кольца: Сирень · Моргание: — · Туман: Сапфир</div>
-    <div id="eye-note">Видео обрабатывается на устройстве. Цвет сцены зависит от устойчивости фиксации и положения/видимого размера радужки (прокси), а не от измерения зрачка. Для первой загрузки модели нужен интернет.</div>
-  </div>
-
-  <div class="hud-row">
-    <span class="phase-badge" id="phase-status">Транс: I · Фиксация (0:00)</span>
-    <span class="phase-badge" id="val-int-mode">Установка: Выкл</span>
-  </div>
-
-  <div class="intention-box">
+  <div class="intention-box" id="intention-box" hidden>
     <div class="intention-input-row">
       <input id="inp-intention" type="text" maxlength="90" placeholder="Введите личную установку...">
       <button id="btn-clear-int" title="Очистить">✕</button>
@@ -290,39 +202,7 @@
       <button class="preset-chip" data-text="Я легко выбираю свободу и здоровье">Свобода от привычки</button>
       <button class="preset-chip" data-text="Мой ум ясен, тело расслаблено, я управляю своим выбором">Самоконтроль</button>
     </div>
-  </div>
-
-  <div class="sliders">
-    <div class="control-item">
-      <div class="control-label">
-        <span>Глубина погружения (скорость)</span>
-        <span id="val-bg">1.0x</span>
-      </div>
-      <input id="inp-bg" type="range" min="0.4" max="2.5" step="0.1" value="1.0">
-    </div>
-
-    <div class="control-item">
-      <div class="control-label">
-        <span>Видимость установки</span>
-        <span id="val-int-op">65%</span>
-      </div>
-      <input id="inp-int-op" type="range" min="0" max="1" step="0.01" value="0.65">
-    </div>
-
-    <div class="control-item">
-      <div class="control-label">
-        <span>Размер текста (iPhone)</span>
-        <span id="val-font-size">18 px</span>
-      </div>
-      <input id="inp-font-size" type="range" min="12" max="28" step="1" value="18">
-    </div>
-    <div class="control-item">
-      <div class="control-label">
-        <span>Уровень звука</span>
-        <span id="val-volume">72%</span>
-      </div>
-      <input id="inp-volume" type="range" min="0" max="1" step="0.01" value="0.72">
-    </div>
+    <button id="btn-auto-words" aria-pressed="false">АВТОСЛОВА: ВЫКЛ</button>
   </div>
 </div>
 
@@ -335,6 +215,8 @@
   <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
   <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
   <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
+  <button id="btn-audio-test" type="button" style="pointer-events:auto;margin-top:6px">Тест звука</button>
+  <div id="audio-diagnostic" role="status" aria-live="polite" style="font-size:11px;line-height:1.35;margin-top:6px;max-width:100%;overflow-wrap:anywhere">Диагностика аудио: ожидание теста</div>
   <div class="diag-row"><span>Immersion</span><b id="pa-diag-immersion">0%</b></div>
 </div>
 
@@ -359,14 +241,15 @@
   var btnAudio = document.getElementById('btn-audio');
   var btnAudioTest = document.getElementById('btn-audio-test');
   var btnCamera = document.getElementById('btn-camera');
-  var btnAdaptive = document.getElementById('btn-adaptive');
-  var eyePanel = document.getElementById('eye-panel');
-  var eyeStatus = document.getElementById('eye-status');
-  var eyeFace = document.getElementById('eye-face');
-  var eyeGaze = document.getElementById('eye-gaze');
-  var eyeBlink = document.getElementById('eye-blink');
-  var eyeIris = document.getElementById('eye-iris');
-  var colorChannelStatus = document.getElementById('pa-color-channels');
+  var btnWords = document.getElementById('btn-words');
+  var intentionBox = document.getElementById('intention-box');
+  var eyePanel = { classList: { add: function() {} } };
+  var eyeStatus = null;
+  var eyeFace = { textContent: '' };
+  var eyeGaze = { textContent: '' };
+  var eyeBlink = { textContent: '' };
+  var eyeIris = { textContent: '' };
+  var colorChannelStatus = null;
   var eyeCameraStream = null;
   var eyeVideo = null;
   var faceLandmarker = null;
@@ -412,21 +295,9 @@
 
   var audioDiagnostic = document.getElementById('audio-diagnostic');
   function showAudioDiagnostic(message) { if (audioDiagnostic) audioDiagnostic.textContent = message; }
-  var btnWake = document.getElementById('btn-wake');
-  var btnReset = document.getElementById('btn-reset');
-  var btnHide = document.getElementById('btn-hide');
   var btnClearInt = document.getElementById('btn-clear-int');
 
-  var phaseStatus = document.getElementById('phase-status');
-  var valIntMode = document.getElementById('val-int-mode');
   var inpIntention = document.getElementById('inp-intention');
-  var inpBg = document.getElementById('inp-bg');
-  var inpIntOp = document.getElementById('inp-int-op');
-  var inpFontSize = document.getElementById('inp-font-size');
-
-  var valBg = document.getElementById('val-bg');
-  var valIntOp = document.getElementById('val-int-op');
-  var valFontSize = document.getElementById('val-font-size');
 
   var width = 0;
   var height = 0;
@@ -435,13 +306,11 @@
   var isPaused = false;
   var bgSpeed = 1.0;
   var particleCount = 46;
-  var jndContrast = 0.65;
+  var jndContrast = 0.68;
   var autoWordsEnabled = false, autoWordIndex = 0, autoWordElapsed = 0, manualIntention = '';
   var autoWordList = ['Спокойствие','Тишина','Равновесие','Расслабление','Внимание','Ясность','Осознанность','Сосредоточенность','Уверенность','Смелость','Решительность','Сила','Свобода','Развитие','Целостность','Гармония'];
   var customFontSize = 18;
-  var soundLevel = 0.72;
-  var inpVolume = document.getElementById('inp-volume');
-  var valVolume = document.getElementById('val-volume');
+  var soundLevel = 0.75;
   var userIntention = '';
   var intentionSetTime = 0;
   var textOpacitySmoothed = 0;
@@ -475,8 +344,6 @@
 
   function enableWakeLock() {
     keepAwakeActive = true;
-    btnWake.textContent = 'Экран: Не гаснет';
-    btnWake.classList.add('active');
     if ('wakeLock' in navigator && navigator.wakeLock) {
       navigator.wakeLock.request('screen').then(function(lock) {
         wakeLockObj = lock;
@@ -486,8 +353,6 @@
 
   function disableWakeLock() {
     keepAwakeActive = false;
-    btnWake.textContent = 'Экран: Авто';
-    btnWake.classList.remove('active');
     if (wakeLockObj) {
       try { wakeLockObj.release(); } catch (e) {}
       wakeLockObj = null;
@@ -869,10 +734,6 @@
   function saveSettings() {
     try {
       localStorage.setItem('pa_intention', userIntention);
-      localStorage.setItem('pa_bg', bgSpeed.toString());
-      localStorage.setItem('pa_visibility', jndContrast.toString());
-      localStorage.setItem('pa_font', customFontSize.toString());
-      localStorage.setItem('pa_volume', soundLevel.toString());
     } catch (e) {}
   }
 
@@ -884,35 +745,11 @@
         inpIntention.value = savedInt;
         updateIntentionText(savedInt, true);
       }
-      var savedBg = localStorage.getItem('pa_bg');
-      if (savedBg !== null) {
-        bgSpeed = parseFloat(savedBg);
-        inpBg.value = bgSpeed;
-        valBg.textContent = bgSpeed.toFixed(1) + 'x';
-      }
-      var savedJnd = localStorage.getItem('pa_visibility');
-      if (savedJnd !== null) {
-        jndContrast = Math.max(0, Math.min(1, parseFloat(savedJnd)));
-        if (!isFinite(jndContrast)) jndContrast = 0.65;
-        inpIntOp.value = jndContrast;
-        valIntOp.textContent = Math.round(jndContrast * 100) + '%';
-      }
-      var savedVolume = localStorage.getItem('pa_volume');
-      if (savedVolume !== null) {
-        soundLevel = Math.max(0, Math.min(1, parseFloat(savedVolume)));
-        if (!isFinite(soundLevel)) soundLevel = 0.72;
-        inpVolume.value = soundLevel;
-        valVolume.textContent = Math.round(soundLevel * 100) + '%';
-      }
-      var savedFont = localStorage.getItem('pa_font');
-      if (savedFont !== null) {
-        customFontSize = parseInt(savedFont, 10);
-        inpFontSize.value = customFontSize;
-        valFontSize.textContent = customFontSize + ' px';
-
-
-  paraLayer.style.fontSize = customFontSize + 'px';
-      }
+      bgSpeed = 1.0;
+      jndContrast = 0.68;
+      soundLevel = 0.75;
+      customFontSize = Math.round(Math.max(17, Math.min(22, width * 0.048)));
+      paraLayer.style.fontSize = customFontSize + 'px';
     } catch (e) {}
   }
 
@@ -928,6 +765,8 @@
   function resize() {
     width = window.innerWidth || document.documentElement.clientWidth || 428;
     height = window.innerHeight || document.documentElement.clientHeight || 926;
+    customFontSize = Math.round(Math.max(17, Math.min(22, width * 0.048)));
+    paraLayer.style.fontSize = customFontSize + 'px';
     // Camera inference shares the main thread/GPU budget on iPhone.
     // DPR 1.25 reduces backing-store pixels by about 61% versus DPR 2.0.
     // CSS dimensions remain unchanged, so layout and existing element IDs are preserved.
@@ -1026,6 +865,9 @@
   initPaletteSprites();
   function setEyeStatus(message) {
     if (eyeStatus) eyeStatus.textContent = message;
+    if (eyeTrackingActive) { btnCamera.textContent = 'Камера: Вкл'; }
+    else if (eyeModelLoading) { btnCamera.textContent = 'Камера: Выкл'; }
+    else { btnCamera.textContent = 'Камера: Выкл'; }
   }
 
   async function stopEyeTracking() {
@@ -1049,7 +891,6 @@
     btnCamera.textContent = 'Камера: Выкл';
     btnCamera.classList.remove('active');
     setEyeStatus(eyeAdaptationEnabled ? 'Камера отключена · автоподстройка приостановлена' : 'Камера отключена');
-    eyeFace.textContent = '—'; eyeGaze.textContent = '—'; eyeBlink.textContent = '—'; eyeIris.textContent = '—';
     eyeStableSince = 0; tunnelStrength = 0;
   }
 
@@ -1057,7 +898,6 @@
     if (eyeTrackingActive || eyeModelLoading) return;
     var currentToken = ++cameraSessionToken;
     isCameraDesired = true;
-    eyePanel.classList.add('visible');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setEyeStatus('Камера недоступна: нужен поддерживаемый защищённый контекст.');
       isCameraDesired = false;
@@ -1065,7 +905,7 @@
     }
     eyeModelLoading = true;
     btnCamera.disabled = false;
-    btnCamera.textContent = 'Камера: Загрузка · нажмите для отмены';
+    btnCamera.textContent = 'Камера: Выкл';
     setEyeStatus('Запрашиваем разрешение на фронтальную камеру…');
     var pendingStream = null;
     var pendingVideo = null;
@@ -1169,7 +1009,6 @@
 
   async function startEyeTracking() {
     if (eyeTrackingActive || eyeModelLoading) return;
-    eyePanel.classList.add('visible');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setEyeStatus('Камера недоступна: WebView не предоставляет getUserMedia. Нужен поддерживаемый защищённый контекст.');
       return;
@@ -1515,7 +1354,6 @@
       if (phaseReturn > 0.08 || simTime >= 870) pName = 'IV · Мягкий выход';
       else if (immersionIndex >= 0.55) pName = 'III · Непрозрачный транс';
       else if (immersionIndex >= 0.28) pName = 'II · Фиксация';
-      phaseStatus.textContent = 'Транс: ' + pName + ' (' + formatTime(simTime) + ')';
     }
 
     // Единственная пространственная ось сцены: центральная точка фиксации взгляда.
@@ -1776,7 +1614,6 @@
     paraLayer.textContent = userIntention;
   
   paraLayer.style.fontSize = customFontSize + 'px';
-    valIntMode.textContent = userIntention.length > 0 ? 'Установка: Активна' : 'Установка: Выкл';
     if (!skipSave) saveSettings();
   }
 
@@ -1831,7 +1668,7 @@
       if (document.activeElement !== inpIntention) {
         hud.classList.add('hidden');
       }
-    }, 6500);
+    }, 4000);
   }
 
   function toggleHud(e) {
@@ -1849,10 +1686,13 @@
 
   document.addEventListener('click', toggleHud, false);
 
-  btnHide.addEventListener('click', function(e) {
+
+  btnWords.addEventListener('click', function(e) {
     e.stopPropagation();
-    clearTimeout(hideTimer);
-    hud.classList.add('hidden');
+    intentionBox.hidden = !intentionBox.hidden;
+    btnWords.setAttribute('aria-expanded', String(!intentionBox.hidden));
+    if (!intentionBox.hidden) inpIntention.focus();
+    else { inpIntention.blur(); scheduleHudHide(); }
   });
 
   btnToggle.addEventListener('click', function(e) {
@@ -1909,22 +1749,13 @@
     }
   });
 
-  btnAdaptive.addEventListener('click', function(e) {
-    e.stopPropagation();
-    eyeAdaptationEnabled = !eyeAdaptationEnabled;
-    btnAdaptive.textContent = eyeAdaptationEnabled ? 'Подстройка: Вкл' : 'Подстройка: Выкл';
-    btnAdaptive.classList.toggle('active', eyeAdaptationEnabled);
-    btnAdaptive.setAttribute('aria-pressed', eyeAdaptationEnabled ? 'true' : 'false');
-    if (eyeAdaptationEnabled && !eyeTrackingActive) {
-      eyePanel.classList.add('visible');
-      setEyeStatus('Подстройка ожидает подключение камеры и стабильный сигнал взгляда.');
-    }
-  });
 
   btnCamera.addEventListener('click', function(e) {
     e.stopPropagation();
+    eyeAdaptationEnabled = true;
     if (eyeTrackingActive || eyeCameraStream || eyeModelLoading) stopEyeTracking();
     else startEyeTracking();
+    scheduleHudHide();
   });
 
   btnAudio.addEventListener('pointerdown', function() {
@@ -1934,6 +1765,8 @@
   btnAudio.addEventListener('click', function(e) {
     e.stopPropagation();
     toggleAudio();
+    if (!audioEnabled) disableWakeLock();
+    scheduleHudHide();
   });
 
   btnAudioTest.addEventListener('click', function(e) {
@@ -1941,103 +1774,7 @@
     testAudioOutput();
   });
 
-  btnWake.addEventListener('click', function(e) {
-    e.stopPropagation();
-    if (!keepAwakeActive) {
-      enableWakeLock();
-    } else {
-      disableWakeLock();
-    }
-  });
 
-  inpBg.addEventListener('input', function() {
-    bgSpeed = parseFloat(inpBg.value);
-    valBg.textContent = bgSpeed.toFixed(1) + 'x';
-    saveSettings();
-  });
-
-  inpIntOp.addEventListener('input', function() {
-    jndContrast = parseFloat(inpIntOp.value);
-    valIntOp.textContent = Math.round(jndContrast * 100) + '%';
-    saveSettings();
-  });
-
-  inpVolume.addEventListener('input', function() {
-    soundLevel = Math.max(0, Math.min(1, parseFloat(inpVolume.value)));
-    valVolume.textContent = Math.round(soundLevel * 100) + '%';
-    if (masterGain && audioCtx) {
-      var t = audioCtx.currentTime;
-      masterGain.gain.cancelScheduledValues(t);
-      masterGain.gain.setTargetAtTime(soundLevel, t, 0.08);
-    }
-    if (htmlAudio) htmlAudio.volume = 0.52 * soundLevel;
-    saveSettings();
-  });
-
-  inpFontSize.addEventListener('input', function() {
-    customFontSize = parseInt(inpFontSize.value, 10);
-    valFontSize.textContent = customFontSize + ' px';
-  
-  paraLayer.style.fontSize = customFontSize + 'px';
-    saveSettings();
-  });
-
-  btnReset.addEventListener('click', function(e) {
-    e.stopPropagation();
-    simTime = 0;
-    tunnelTravel = 0;
-    tunnelStep = 0;
-    if (autoWordsEnabled) setAutoWords(false, true);
-    manualIntention = '';
-    bgSpeed = 1.0;
-    jndContrast = 0.65;
-    customFontSize = 18;
-    soundLevel = 0.72;
-    inpVolume.value = 0.72;
-    valVolume.textContent = '72%';
-    if (masterGain && audioCtx) {
-      var resetAudioTime = audioCtx.currentTime;
-      masterGain.gain.cancelScheduledValues(resetAudioTime);
-      masterGain.gain.setTargetAtTime(soundLevel, resetAudioTime, 0.08);
-    }
-    if (htmlAudio) htmlAudio.volume = 0.55 * soundLevel;
-
-    inpCore.value = 10.5;
-    inpBg.value = 1.0;
-    inpIntOp.value = 0.65;
-    inpFontSize.value = 18;
-    inpIntention.value = '';
-    updateIntentionText('', false);
-
-    valCore.textContent = '10.5 с';
-    valBg.textContent = '1.0x';
-    valIntOp.textContent = '65%';
-    valFontSize.textContent = '18 px';
-
-    saveSettings();
-
-    if (isPaused) {
-      isPaused = false;
-      if (audioSuspendTimer) { clearTimeout(audioSuspendTimer); audioSuspendTimer = 0; }
-      btnToggle.textContent = 'Пауза';
-      btnToggle.classList.add('active');
-      lastTime = performance.now();
-      if (!rafId && !document.hidden) rafId = requestAnimationFrame(render);
-      if (eyeTrackingActive) scheduleEyeInference();
-      if (audioEnabled && audioCtx) {
-        var resetResumePromise = audioCtx.resume();
-        resetResumePromise.then(function() {
-          if (!isPaused && audioEnabled && masterGain && audioCtx.state === 'running') {
-            var rt = audioCtx.currentTime;
-            masterGain.gain.cancelScheduledValues(rt);
-            masterGain.gain.setValueAtTime(0.0001, rt);
-            masterGain.gain.linearRampToValueAtTime(soundLevel, rt + 0.65);
-          }
-        }).catch(function() {});
-      }
-      if (audioEnabled && htmlAudio && htmlAudio.paused) htmlAudio.play().catch(function() {});
-    }
-  });
 
 
   document.addEventListener('visibilitychange', function() {
