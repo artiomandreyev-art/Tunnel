@@ -271,6 +271,7 @@
       <div class="eye-metric"><span>Ирис (прокси)</span><strong id="eye-iris">—</strong></div>
       <div class="eye-metric"><span>Immersion</span><strong id="eye-immersion">0%</strong></div>
     </div>
+    <div id="pa-color-channels" style="font-size:11px;line-height:1.45;opacity:.82;margin-top:5px;color:#c9d8f4">Ядро: Сталь · Кольца: Сирень · Моргание: — · Туман: Сапфир</div>
     <div id="eye-note">Видео обрабатывается на устройстве. Цвет сцены зависит от устойчивости фиксации и положения/видимого размера радужки (прокси), а не от измерения зрачка. Для первой загрузки модели нужен интернет.</div>
   </div>
 
@@ -373,6 +374,7 @@
   var eyeGaze = document.getElementById('eye-gaze');
   var eyeBlink = document.getElementById('eye-blink');
   var eyeIris = document.getElementById('eye-iris');
+  var colorChannelStatus = document.getElementById('pa-color-channels');
   var eyeCameraStream = null;
   var eyeVideo = null;
   var faceLandmarker = null;
@@ -400,6 +402,14 @@
   // Сглаженные визуальные сигналы для цветовой адаптации сцены.
   var eyeGazePositionTarget = 0.5;
   var eyeGazePositionSmoothed = 0.5;
+  var eyeGazeYTarget = 0.5;
+  var eyeGazeYSmoothed = 0.5;
+  var blinkEventAt = 0;
+  var vanishingX = 0, vanishingY = 0;
+  var tunnelSpeed = 0.18;
+  var tunnelSpeedTarget = 0.18;
+  var paletteSprites = null;
+  var colorMix = { core:0, rings:0, peripheral:0, velvet:0, gold:0 };
   var eyeIrisSizeTarget = 0.28;
   var eyeIrisSizeSmoothed = 0.28;
   var eyeStableSince = 0;
@@ -937,7 +947,7 @@
     // Camera inference shares the main thread/GPU budget on iPhone.
     // DPR 1.25 reduces backing-store pixels by about 61% versus DPR 2.0.
     // CSS dimensions remain unchanged, so layout and existing element IDs are preserved.
-    dpr = Math.min(window.devicePixelRatio || 1, eyeTrackingActive ? 1.25 : 2);
+    dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1033,6 +1043,23 @@
     lensSprite = lc;
   }
   initBreathSprites();
+  function initPaletteSprites() {
+    if (paletteSprites) return;
+    paletteSprites = {
+      steel: makeSoftSprite('74,123,183', 256, 0.82, 0.36),
+      indigo: makeSoftSprite('59,40,204', 256, 0.88, 0.42),
+      violet: makeSoftSprite('106,13,173', 256, 0.78, 0.36),
+      amber: makeSoftSprite('230,161,92', 256, 0.88, 0.42),
+      emerald: makeSoftSprite('27,138,122', 256, 0.78, 0.38),
+      lavender: makeSoftSprite('125,107,145', 256, 0.70, 0.32),
+      sapphire: makeSoftSprite('36,66,148', 256, 0.62, 0.28),
+      amethyst: makeSoftSprite('105,48,150', 256, 0.58, 0.27),
+      teal: makeSoftSprite('20,105,104', 256, 0.56, 0.25),
+      velvet: makeSoftSprite('55,24,91', 256, 0.78, 0.44),
+      gold: makeSoftSprite('220,157,72', 128, 0.95, 0.50)
+    };
+  }
+  initPaletteSprites();
   function drawBreathCloud(x, y, radius, progress, layer, strength, dim) {
     if (qualityLevel >= 3 || radius < 1 || progress <= 0) return;
     var fadeIn = smoothstep(0.025, 0.24, progress);
@@ -1074,7 +1101,6 @@
     isCameraDesired = false;
     eyeModelLoading = false;
     eyeTrackingActive = false;
-    resize();
     if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
     var oldStream = eyeCameraStream;
     eyeCameraStream = null;
@@ -1150,7 +1176,7 @@
       var modelOptions = {
         baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate: 'GPU' },
         runningMode: 'VIDEO', numFaces: 1,
-        outputFaceBlendshapes: false,
+        outputFaceBlendshapes: true,
         outputFacialTransformationMatrixes: false
       };
       try {
@@ -1175,7 +1201,6 @@
       faceLandmarker = pendingLandmarker;
       pendingLandmarker = null;
       eyeTrackingActive = true;
-      resize();
       btnCamera.textContent = 'Камера: Вкл';
       btnCamera.classList.add('active');
       setEyeStatus('Отслеживание активно · анализ выполняется на устройстве');
@@ -1188,7 +1213,6 @@
       if (pendingStream) pendingStream.getTracks().forEach(function(track) { try { track.stop(); } catch (e) {} });
       if (currentToken === cameraSessionToken) {
         eyeTrackingActive = false;
-        resize();
         isCameraDesired = false;
         eyeCameraStream = null;
         if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} eyeVideo = null; }
@@ -1252,7 +1276,6 @@
         faceLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
       }
       eyeTrackingActive = true;
-      resize();
       btnCamera.textContent = 'Камера: Вкл';
       btnCamera.classList.add('active');
       setEyeStatus('Отслеживание активно · анализ выполняется на устройстве');
@@ -1306,6 +1329,7 @@
         eyeFace.textContent = 'Не найдено'; eyeGaze.textContent = '—'; eyeIris.textContent = '—';
         eyeAdaptation = 0.5;
         eyeGazePositionTarget = 0.5;
+        eyeGazeYTarget = 0.5;
         eyeIrisSizeTarget = 0.28;
         gazeStability = 0;
         faceCalm += (0.5 - faceCalm) * 0.08;
@@ -1332,6 +1356,7 @@
         var eyeOpen = (eyeOpenL + eyeOpenR) / 2;
         var blinkNow = eyeOpen < 0.115;
         if (blinkNow && !eyeLastBlink) {
+          blinkEventAt = timestamp;
           eyeBlinkCount++;
           eyeBlinkTimestamps.push(timestamp);
           if (eyeBlinkTimestamps.length > 30) eyeBlinkTimestamps.shift();
@@ -1355,6 +1380,7 @@
         eyeIris.textContent = (irisDiameterProxy * 100).toFixed(1) + '% ширины глаза';
         // Положение радужки и её видимый размер — только визуальные прокси, не измерение зрачка.
         eyeGazePositionTarget = Math.max(0, Math.min(1, gazeRatio));
+        eyeGazeYTarget = Math.max(0, Math.min(1, (leftIris.y + rightIris.y) * 0.5));
         eyeIrisSizeTarget = Math.max(0.12, Math.min(0.48, irisDiameterProxy));
         eyeGazeHistory.push(gazeRatio);
         if (eyeGazeHistory.length > 24) eyeGazeHistory.shift();
@@ -1473,9 +1499,11 @@
   function render() {
     var perfNow = performance.now();
     var now = perfNow;
-    var dt = Math.min(Math.max(0, (now - lastTime) / 1000), 0.1);
+    var rawDt = Math.max(0, (now - lastTime) / 1000);
+    var safeDt = Math.min(rawDt, 0.033);
+    var dt = safeDt;
     lastTime = now;
-    var frameMs = dt * 1000; // полный интервал между вызовами requestAnimationFrame
+    var frameMs = rawDt * 1000; // диагностический интервал; симуляция использует только safeDt
     frameDeltaMsEma = frameDeltaMsEma === null ? frameMs : frameDeltaMsEma + 0.15 * (frameMs - frameDeltaMsEma);
 
     if (!isPaused) {
@@ -1503,14 +1531,26 @@
     var adaptedFlowSpeed = effectiveFlowSpeed * gazeAdaptationFactor * immersionSlow;
     effectivePeriod *= (1.0 + 0.18 * immersionIndex);
 
-    // Сглаживание цветовых управляющих сигналов выполняется в render, не в цикле камеры.
-    var colorTracking = eyeTrackingActive && eyeAdaptationEnabled;
-    var colorEase = Math.min(1, dt * 2.2);
+    // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
+    var colorTracking = eyeTrackingActive;
+    var colorEase = 0.05;
     eyeGazePositionSmoothed += (eyeGazePositionTarget - eyeGazePositionSmoothed) * colorEase;
+    eyeGazeYSmoothed += (eyeGazeYTarget - eyeGazeYSmoothed) * colorEase;
     eyeIrisSizeSmoothed += (eyeIrisSizeTarget - eyeIrisSizeSmoothed) * colorEase;
-    var gazeHue = 195 + eyeGazePositionSmoothed * 118 + (eyeIrisSizeSmoothed - 0.28) * 105;
+    var gazeHue = 215 + (eyeGazePositionSmoothed - 0.5) * 140 + (eyeGazeYSmoothed - 0.5) * 70;
     gazeHue = (gazeHue % 360 + 360) % 360;
-    var gazeColorStrength = colorTracking ? (0.08 + 0.22 * eyeAdaptationSmoothed) : 0;
+    var gazeColorStrength = colorTracking ? (0.12 + 0.22 * gazeStability) : 0;
+    var blinkPulse = blinkEventAt ? Math.max(0, 1 - (perfNow - blinkEventAt) / 1500) : 0;
+    var blinkTension = Math.max(0, Math.min(1, (eyeBlinkCount - 7) / 13));
+    var ringRelax = Math.max(0, Math.min(1, blinkRelaxation * (1 - blinkTension)));
+    var velvetMix = immersionIndex > 0.7 ? smoothstep(0.7, 0.95, immersionIndex) * faceCalm : 0;
+    tunnelSpeedTarget = adaptedFlowSpeed * (1 - 0.62 * immersionIndex);
+    tunnelSpeed += (tunnelSpeedTarget - tunnelSpeed) * 0.05;
+    var targetVanishingX = width * (0.5 + (eyeGazePositionSmoothed - 0.5) * 0.16);
+    var targetVanishingY = height * (0.45 + (eyeGazeYSmoothed - 0.5) * 0.12);
+    if (!vanishingX) { vanishingX = targetVanishingX; vanishingY = targetVanishingY; }
+    vanishingX += (targetVanishingX - vanishingX) * 0.05;
+    vanishingY += (targetVanishingY - vanishingY) * 0.05;
 
     if (!hud.classList.contains('hidden')) {
       var pName = 'I · Подстройка';
@@ -1522,14 +1562,8 @@
 
     // Единственная пространственная ось сцены: центральная точка фиксации взгляда.
     // Кольца, частицы, глубинный свет и ядро используют одни координаты.
-    var fixationX = width * 0.5;
-    var fixationY = height * 0.45;
-    var gazeLead = eyeTrackingActive ? (eyeGazePositionSmoothed - 0.5) * width * 0.10 : 0;
-    var focusX = width * 0.5 + gazeLead;
-    var focusY = height * 0.45;
-    var focusEase = Math.min(1, dt * (0.7 + immersionIndex * 0.9));
-    fixationX += (focusX - fixationX) * focusEase;
-    fixationY += (focusY - fixationY) * focusEase;
+    var fixationX = vanishingX;
+    var fixationY = vanishingY;
     var cx = fixationX;
     var cy = fixationY;
     var minDim = Math.min(width, height);
@@ -1562,50 +1596,41 @@
 
     // До фиксации сцена почти плоская и тёмная: никаких готовых очертаний туннеля.
     // Центральная глубина проявляется только вместе с устойчивой фиксацией.
-    var baseGlow = Math.round(5 + 10 * tunnelStrength);
-    var bgHueColor = 'hsl(' + (Math.round(gazeHue / 2) * 2).toFixed(1) + ', 66%, ' + (Math.round((8 + 5 * eyeAdaptationSmoothed) / 2) * 2).toFixed(1) + '%)';
-    var bgEdgeColor = colorTracking ? 'hsl(' + (Math.round(gazeHue / 2) * 2).toFixed(1) + ', 58%, 3.2%)' : '#03050B';
-    var bgCenterColor = colorTracking ? bgHueColor : ('rgb(' + baseGlow + ',' + (7 + Math.round(9 * tunnelStrength)) + ',' + (13 + Math.round(26 * tunnelStrength)) + ')');
-    var canvasRenderStart = performance.now();
-    var bgKey = [Math.round(gazeHue / 2), Math.round(tunnelStrength * 20), Math.round(eyeAdaptationSmoothed * 20), colorTracking ? 1 : 0, width, height, dpr].join(':');
-    var bgSprite = gradientCache.bg && gradientCache.bg.key === bgKey ? gradientCache.bg.canvas : null;
-    if (!bgSprite) {
-      var bgCanvas = document.createElement('canvas'); bgCanvas.width = Math.max(1, Math.round(width * dpr)); bgCanvas.height = Math.max(1, Math.round(height * dpr));
-      var bgCtx = bgCanvas.getContext('2d');
-      var bgGrad = bgCtx.createRadialGradient(cx * dpr, cy * dpr, 0, cx * dpr, cy * dpr, maxDim * 0.78 * dpr);
-      bgGrad.addColorStop(0, bgCenterColor); bgGrad.addColorStop(0.35, bgEdgeColor); bgGrad.addColorStop(0.75, bgEdgeColor); bgGrad.addColorStop(1, bgEdgeColor);
-      bgCtx.fillStyle = bgGrad; bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
-      gradientCache.bg = { key: bgKey, canvas: bgCanvas }; bgSprite = bgCanvas;
+    // Canvas frame uses prebuilt color sprites only; no gradient allocation in rAF.
+    ctx.fillStyle = '#03050B';
+    ctx.fillRect(0, 0, width, height);
+    var peripheralSprite = eyeGazePositionSmoothed < 0.38 ? paletteSprites.sapphire :
+      (eyeGazePositionSmoothed > 0.62 ? paletteSprites.amethyst : paletteSprites.teal);
+    var peripheralAlpha = colorTracking ? (0.10 + Math.abs(eyeGazePositionSmoothed - 0.5) * 0.18) : 0.035;
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = peripheralAlpha;
+    var peripheralSize = maxDim * 1.62;
+    ctx.drawImage(peripheralSprite, cx - peripheralSize / 2, cy - peripheralSize / 2, peripheralSize, peripheralSize);
+    ctx.restore();
+    var coreColorSprite = paletteSprites.steel;
+    var coreMix = gazeStability;
+    if (colorTracking) {
+      ctx.save(); ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.18 + 0.28 * coreMix;
+      ctx.drawImage(paletteSprites.indigo, cx - minDim * 0.62, cy - minDim * 0.62, minDim * 1.24, minDim * 1.24);
+      ctx.globalAlpha = 0.08 + 0.20 * coreMix;
+      ctx.drawImage(paletteSprites.violet, cx - minDim * 0.43, cy - minDim * 0.43, minDim * 0.86, minDim * 0.86);
+      ctx.restore();
     }
-    ctx.drawImage(bgSprite, 0, 0, width, height);
-
-    // Глубинный свет не смещает источник портала: он закреплён в точке фиксации.
     var depthR = minDim * (0.48 - 0.06 * phase2to3);
-
-    var nebR = Math.round(lerp(32, 50, breathWave));
-    var nebG = Math.round(lerp(18, 27, breathWave));
-    var nebB = Math.round(lerp(72, 56, breathWave));
-
-    // Центральная световая глубина также скрыта до фиксации — иначе глаз сразу
-    // считывает готовую сферу ещё до начала наблюдения.
-    var depthKey = [nebR, nebG, nebB, Math.round(tunnelStrength * 20), Math.round(purkinjeDim * 20), width, height, dpr, Math.round(depthR)].join(':');
-    var depthSprite = gradientCache.depth && gradientCache.depth.key === depthKey ? gradientCache.depth.canvas : null;
-    if (!depthSprite) {
-      var depthCanvas = document.createElement('canvas'); depthCanvas.width = Math.max(1, Math.round(width * dpr)); depthCanvas.height = Math.max(1, Math.round(height * dpr));
-      var depthCtx = depthCanvas.getContext('2d');
-      var depthGrad = depthCtx.createRadialGradient(fixationX * dpr, fixationY * dpr, 0, fixationX * dpr, fixationY * dpr, depthR * dpr);
-      depthGrad.addColorStop(0, 'rgba(' + nebR + ',' + nebG + ',' + nebB + ',' + (0.105 * tunnelStrength * purkinjeDim).toFixed(3) + ')');
-      depthGrad.addColorStop(0.5, 'rgba(24, 39, 70, ' + (0.075 * tunnelStrength * purkinjeDim).toFixed(3) + ')');
-      depthGrad.addColorStop(1, 'rgba(3, 2, 6, 0)');
-      depthCtx.fillStyle = depthGrad; depthCtx.fillRect(0, 0, depthCanvas.width, depthCanvas.height);
-      gradientCache.depth = { key: depthKey, canvas: depthCanvas }; depthSprite = depthCanvas;
+    var nebAlpha = 0.05 + tunnelStrength * 0.10;
+    if (qualityLevel < 3 && tunnelStrength > 0.001) {
+      ctx.save(); ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = nebAlpha;
+      ctx.drawImage(paletteSprites.velvet, fixationX - depthR, fixationY - depthR, depthR * 2, depthR * 2);
+      ctx.restore();
     }
-    if (qualityLevel < 3) ctx.drawImage(depthSprite, 0, 0, width, height);
+    var canvasRenderStart = performance.now();
 
     // Optical-flow tunnel: cached lensSprite gates travel from the vanishing
     // point toward the screen edge. No gradients or offscreen allocations per frame.
     if (tunnelStrength > 0.015) {
-      var tunnelFlowRate = (0.08 + adaptedFlowSpeed * 0.22) * (1 - 0.55 * immersionIndex);
+      var tunnelFlowRate = 0.08 + tunnelSpeed * 0.22;
       var baseZ = ((simTime * tunnelFlowRate) % 1 + 1) % 1;
       var ringCount = qualityLevel === 3 ? 5 : 10;
       ctx.save();
@@ -1619,8 +1644,12 @@
         var depthAlpha = Math.sin(z * Math.PI);
         var ringAlpha = tunnelStrength * (0.12 + 0.16 * immersionIndex) * depthAlpha;
         if (ringAlpha <= 0.001) continue;
-        ctx.globalAlpha = ringAlpha;
-        ctx.drawImage(lensSprite, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
+        ctx.globalAlpha = ringAlpha * (0.30 + 0.45 * ringRelax);
+        ctx.drawImage(paletteSprites.emerald, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
+        ctx.globalAlpha = ringAlpha * blinkPulse * 0.72;
+        ctx.drawImage(paletteSprites.amber, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
+        ctx.globalAlpha = ringAlpha * blinkTension * 0.34;
+        ctx.drawImage(paletteSprites.lavender, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
       }
       ctx.restore();
     }
@@ -1720,9 +1749,9 @@
         ctx.beginPath();
         ctx.moveTo(p.lastX, p.lastY);
         ctx.lineTo(sx, sy);
-        ctx.strokeStyle = p.isGold
-          ? 'rgba(205, 218, 238, ' + Math.min(0.68, alpha * 0.92).toFixed(3) + ')'
-          : 'rgba(141, 201, 232, ' + Math.min(0.68, alpha * 0.92).toFixed(3) + ')';
+        ctx.strokeStyle = blinkPulse > 0.05
+          ? 'rgba(230,161,92,' + Math.min(0.68, alpha * (0.65 + blinkPulse * 0.5)).toFixed(3) + ')'
+          : (gazeStability > 0.55 ? 'rgba(103,83,225,' : 'rgba(74,123,183,') + Math.min(0.68, alpha * 0.92).toFixed(3) + ')';
         ctx.lineWidth = Math.max(0.65, pr * 0.82);
         ctx.stroke();
       }
@@ -1731,9 +1760,9 @@
 
       ctx.beginPath();
       ctx.arc(sx, sy, pr, 0, Math.PI * 2);
-      ctx.fillStyle = p.isGold
-        ? 'rgba(185, 201, 223, ' + alpha.toFixed(3) + ')'
-        : 'rgba(141, 201, 232, ' + alpha.toFixed(3) + ')';
+      ctx.fillStyle = blinkPulse > 0.05
+        ? 'rgba(230,161,92,' + alpha.toFixed(3) + ')'
+        : (gazeStability > 0.55 ? 'rgba(106,13,173,' : 'rgba(74,123,183,') + alpha.toFixed(3) + ')';
       ctx.fill();
     }
 
@@ -1742,9 +1771,14 @@
       var veilAlpha = 0.025 + immersionIndex * 0.19;
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = veilAlpha;
+      ctx.globalAlpha = veilAlpha * 0.55;
       var veilSize = minDim * (1.15 + immersionIndex * 0.42);
       ctx.drawImage(hazeSprite, cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.08 + 0.20 * velvetMix;
+      ctx.drawImage(paletteSprites.velvet, cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
+      ctx.globalAlpha = 0.05 + 0.12 * Math.abs(eyeGazeYSmoothed - 0.5);
+      ctx.drawImage(peripheralSprite, cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
       ctx.restore();
       ctx.save();
       ctx.globalCompositeOperation = 'source-over';
@@ -1756,44 +1790,24 @@
 
     var haloR = minDim * 0.17;
     var haloAlpha = (0.15 + 0.018 * breathWave) * purkinjeDim;
-
-    var innerHaloR = Math.round(lerp(218, 246, breathWave));
-    var innerHaloG = Math.round(lerp(182, 214, breathWave));
-    var innerHaloB = Math.round(lerp(178, 152, breathWave));
-
-    var midHaloR = Math.round(lerp(144, 198, breathWave));
-    var midHaloG = Math.round(lerp(106, 152, breathWave));
-    var midHaloB = Math.round(lerp(168, 92, breathWave));
-
-    var outerHaloR = Math.round(lerp(72, 92, breathWave));
-    var outerHaloG = Math.round(lerp(44, 56, breathWave));
-    var outerHaloB = Math.round(lerp(126, 114, breathWave));
-
-    var haloKey = [innerHaloR, innerHaloG, innerHaloB, midHaloR, midHaloG, midHaloB, outerHaloR, outerHaloG, outerHaloB, Math.round(haloAlpha * 20)].join(':');
-    var haloSprite = cachedRadialSprite('halo', haloKey, 256, [
-      [0, 'rgba(' + innerHaloR + ',' + innerHaloG + ',' + innerHaloB + ',1)'],
-      [0.24, 'rgba(' + midHaloR + ',' + midHaloG + ',' + midHaloB + ',0.54)'],
-      [0.55, 'rgba(' + outerHaloR + ',' + outerHaloG + ',' + outerHaloB + ',0.28)'],
-      [1, 'rgba(5, 3, 9, 0)']
-    ]);
-    ctx.save(); ctx.globalAlpha = Math.min(1, haloAlpha);
-    ctx.drawImage(haloSprite, cx - haloR, cy - haloR, haloR * 2, haloR * 2);
+    ctx.save(); ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = haloAlpha * (0.30 + 0.45 * ringRelax);
+    ctx.drawImage(paletteSprites.emerald, cx - haloR, cy - haloR, haloR * 2, haloR * 2);
+    ctx.globalAlpha = haloAlpha * blinkPulse * 0.70;
+    ctx.drawImage(paletteSprites.amber, cx - haloR, cy - haloR, haloR * 2, haloR * 2);
+    ctx.globalAlpha = haloAlpha * blinkTension * 0.28;
+    ctx.drawImage(paletteSprites.lavender, cx - haloR, cy - haloR, haloR * 2, haloR * 2);
     ctx.restore();
 
     var coreR = minDim * 0.022;
-    var coreMidR = Math.round(lerp(236, 255, breathWave));
-    var coreMidG = Math.round(lerp(212, 226, breathWave));
-    var coreMidB = Math.round(lerp(202, 168, breathWave));
-
-    var coreKey = [coreMidR, coreMidG, coreMidB, midHaloR, midHaloG, midHaloB, Math.round(purkinjeDim * 20)].join(':');
-    var coreSprite = cachedRadialSprite('core', coreKey, 256, [
-      [0, 'rgba(255, 250, 240, 1)'],
-      [0.30, 'rgba(' + coreMidR + ',' + coreMidG + ',' + coreMidB + ',0.79)'],
-      [0.68, 'rgba(' + midHaloR + ',' + midHaloG + ',' + midHaloB + ',0.31)'],
-      [1, 'rgba(26, 15, 36, 0)']
-    ]);
-    ctx.save(); ctx.globalAlpha = Math.min(1, 0.58 * purkinjeDim);
-    ctx.drawImage(coreSprite, cx - coreR, cy - coreR, coreR * 2, coreR * 2);
+    ctx.save(); ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = (0.38 + gazeStability * 0.42) * purkinjeDim;
+    ctx.drawImage(gazeStability > 0.5 ? paletteSprites.indigo : paletteSprites.steel,
+      cx - coreR * 2.4, cy - coreR * 2.4, coreR * 4.8, coreR * 4.8);
+    ctx.globalAlpha = velvetMix * 0.48;
+    ctx.drawImage(paletteSprites.velvet, cx - coreR * 3.2, cy - coreR * 3.2, coreR * 6.4, coreR * 6.4);
+    ctx.globalAlpha = 0.30 + velvetMix * 0.40;
+    ctx.drawImage(paletteSprites.gold, cx - coreR * 0.75, cy - coreR * 0.75, coreR * 1.5, coreR * 1.5);
     ctx.restore();
 
     ctx.beginPath();
@@ -1801,14 +1815,13 @@
     ctx.fillStyle = 'rgba(255, 252, 244, ' + Math.min(1, 0.62 * purkinjeDim).toFixed(3) + ')';
     ctx.fill();
 
-    // Мягкая цветовая вуаль перекрашивает всю сцену, не создавая вспышек.
-    // Оттенок следует за положением радужки; сила — за устойчивостью фиксации.
-    if (colorTracking && gazeColorStrength > 0.01) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'soft-light';
-      ctx.fillStyle = 'hsla(' + gazeHue.toFixed(1) + ', 78%, 54%, ' + gazeColorStrength.toFixed(3) + ')';
-      ctx.fillRect(0, 0, width, height);
-      ctx.restore();
+    // Compact developer feedback: each biometric channel has its own visual zone.
+    if (colorChannelStatus) {
+      var coreLabel = gazeStability > 0.55 ? 'Индиго' : 'Сталь';
+      var ringLabel = blinkTension > 0.35 ? 'Сирень' : (ringRelax > 0.48 ? 'Изумруд' : 'Нейтральный');
+      var blinkLabel = blinkPulse > 0.05 ? 'Золото' : (blinkTension > 0.35 ? 'Напряжение' : 'Спокойно');
+      var fogLabel = velvetMix > 0.18 ? 'Бархат' : (eyeGazePositionSmoothed < 0.38 ? 'Сапфир' : (eyeGazePositionSmoothed > 0.62 ? 'Аметист' : 'Бирюза'));
+      colorChannelStatus.textContent = 'Ядро: ' + coreLabel + ' · Кольца: ' + ringLabel + ' · Моргание: ' + blinkLabel + ' · Туман: ' + fogLabel;
     }
 
     frameRenderMs = performance.now() - canvasRenderStart; // только Canvas-сцена, без detectForVideo() и DOM
