@@ -233,6 +233,7 @@
   <div class="diag-row"><span>Frames OK / Skipped</span><b id="pa-diag-inference-counts">0 / 0</b></div>
   <div class="diag-row"><span>Left Eye</span><b id="pa-diag-left-eye">—</b></div>
   <div class="diag-row"><span>Right Eye</span><b id="pa-diag-right-eye">—</b></div>
+  <div class="diag-row"><span>Max Blink (3 s)</span><b id="pa-diag-max-blink">—</b></div>
   <div class="diag-row"><span>Blink Count</span><b id="pa-diag-blinks">0</b></div>
   <div class="diag-row"><span>Last Blink</span><b id="pa-diag-last-blink">—</b></div>
   <div class="diag-row"><span>Tracking</span><b id="pa-diag-tracking">OFF</b></div>
@@ -267,6 +268,7 @@
   var diagInferenceCounts = document.getElementById('pa-diag-inference-counts');
   var diagLeftEye = document.getElementById('pa-diag-left-eye');
   var diagRightEye = document.getElementById('pa-diag-right-eye');
+  var diagMaxBlink = document.getElementById('pa-diag-max-blink');
   var diagBlinks = document.getElementById('pa-diag-blinks');
   var diagLastBlink = document.getElementById('pa-diag-last-blink');
   var diagTracking = document.getElementById('pa-diag-tracking');
@@ -335,6 +337,7 @@
   // callback; render() only consumes smoothed, low-cost state.
   var bioGazeSamples = [];
   var bioBlinkTimes = [];
+  var bioBlinkSignalSamples = [];
   var bioBlinkStart = 0;
   var bioBlinkRelax = 0.5;
   var bioPhase = 'PACING';
@@ -415,7 +418,6 @@
   var lastTime = performance.now();
   var rafId = 0;
   var eyeInferenceTimer = 0;
-  var eyeVideoFrameCallbackId = 0;
   var eyeCaptureMethod = '—';
   var isInferencing = false;
   var inferenceStartedAt = 0;
@@ -532,6 +534,9 @@
       htmlAudio.loop = true;
       htmlAudio.preload = 'auto';
       htmlAudio.volume = 0.55 * soundLevel;
+      htmlAudio.addEventListener('playing', function() { updateBioDiagnostics(); });
+      htmlAudio.addEventListener('pause', function() { updateBioDiagnostics(); });
+      htmlAudio.addEventListener('ended', function() { updateBioDiagnostics(); });
       // Safety restart for WebViews that fail to honor the native loop flag.
       htmlAudio.addEventListener('ended', function() {
         if (!audioEnabled || isPaused || !htmlAudio) return;
@@ -598,13 +603,19 @@
     if (typeof updateBioDiagnostics === 'function') updateBioDiagnostics();
   }
 
+  function getAudioDiagnosticState() {
+    if (audioEnabled) {
+      if (audioMode === 'HTML') return htmlAudio && !htmlAudio.paused ? 'HTML running' : 'HTML starting';
+      return audioCtx ? audioCtx.state : 'WEB starting';
+    }
+    return audioCtx ? audioCtx.state : (htmlAudio ? (htmlAudio.paused ? 'HTML paused' : 'HTML running') : 'suspended');
+  }
+
   function updateBioDiagnostics() {
     var delegate = document.getElementById('pa-diag-delegate');
     var audio = document.getElementById('pa-diag-audio');
-    if (delegate) delegate.textContent = activeDelegate === 'GPU' ? 'GPU' : 'CPU';
-    if (audio) audio.textContent = audioMode === 'HTML'
-      ? 'HTML'
-      : (audioCtx ? audioCtx.state : 'suspended');
+    if (delegate) delegate.textContent = activeDelegate === 'GPU' ? 'GPU' : (activeDelegate === 'CPU' ? 'CPU' : '—');
+    if (audio) audio.textContent = getAudioDiagnosticState();
   }
 
   function ensureAudioContext() {
@@ -633,10 +644,26 @@
 
         audioCtx.onstatechange = function() {
           updateBioDiagnostics();
-          if (!audioEnabled) return;
+          if (!audioEnabled || isPaused) return;
           if (audioCtx.state === 'running') {
             setAudioButton('Звук: Вкл', true);
             btnAudio.title = 'Звуковая система активна.';
+          } else if (audioCtx.state === 'closed') {
+            // A closed AudioContext cannot recover; switch to the embedded HTMLAudio route.
+            (async function() {
+              try {
+                if (!ensureHtmlAudio()) throw new Error('HTMLAudio не создан');
+                var fallback = htmlAudio.play();
+                if (fallback && typeof fallback.then === 'function') await fallback;
+                audioMode = 'HTML'; audioEnabled = true;
+                setAudioButton('Звук: HTML Вкл', true);
+                showAudioDiagnostic('AudioContext закрыт; активирован HTMLAudio fallback.');
+              } catch (fallbackError) {
+                setAudioButton('Звук: нажмите', false);
+                btnAudio.title = 'AudioContext закрыт; HTMLAudio требует нажатия для запуска.';
+              }
+              updateBioDiagnostics();
+            })();
           } else {
             setAudioButton('Звук: восстановить', false);
             btnAudio.title = 'iOS приостановила звук. Нажмите, чтобы восстановить воспроизведение.';
@@ -1011,10 +1038,6 @@
     eyeModelLoading = false;
     eyeTrackingActive = false;
     if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
-    if (eyeVideo && eyeVideoFrameCallbackId && typeof eyeVideo.cancelVideoFrameCallback === 'function') {
-      try { eyeVideo.cancelVideoFrameCallback(eyeVideoFrameCallbackId); } catch (e) {}
-    }
-    eyeVideoFrameCallbackId = 0;
     isInferencing = false;
     blinkArmed = false;
     leftEyeOpenDiag = rightEyeOpenDiag = null;
@@ -1029,6 +1052,7 @@
     }
     if (stopToken !== cameraSessionToken) return;
     activeDelegate = '—';
+    eyeCaptureMethod = '—';
     updateBioDiagnostics();
     lastVideoTime = -1;
     btnCamera.textContent = 'Камера: Выкл';
@@ -1119,6 +1143,7 @@
       updateBioDiagnostics();
       pendingLandmarker = null;
       eyeTrackingActive = true;
+      eyeCaptureMethod = 'TIMER';
       btnCamera.textContent = 'Камера: Вкл';
       btnCamera.classList.add('active');
       setEyeStatus('Отслеживание активно · анализ выполняется на устройстве');
@@ -1158,20 +1183,17 @@
 
   function cancelEyeInferenceSchedule() {
     if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
-    if (eyeVideo && eyeVideoFrameCallbackId && typeof eyeVideo.cancelVideoFrameCallback === 'function') {
-      try { eyeVideo.cancelVideoFrameCallback(eyeVideoFrameCallbackId); } catch (e) {}
-    }
-    eyeVideoFrameCallbackId = 0;
   }
 
   function scheduleEyeInference() {
-    if (isInferencing) return;
-    if (isPaused || !eyeTrackingActive) return;
+    // One owner for detectForVideo(): discard any stale pending callback first.
+    if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
+    if (isInferencing || isPaused || document.hidden || !eyeTrackingActive) return;
     var delay = Math.max(220, lastDetectMs * 1.8);
     if (immersionIndex > 0.65) delay = Math.max(delay, 350);
     eyeInferenceTimer = setTimeout(function() {
       eyeInferenceTimer = 0;
-      if (isInferencing) return;
+      if (isInferencing || isPaused || document.hidden || !eyeTrackingActive) return;
       processEyeFrame(performance.now(), null);
     }, delay);
   }
@@ -1275,9 +1297,9 @@
             var closureMs = 0;
             eyeLastBlink = false;
             var eyeOpen = (eyeOpenL + eyeOpenR) / 2;
-            var halfLidTremor = eyeOpen >= 0.25 && eyeOpen <= 0.45;
+            // Geometric eye aperture is display/geometry data only; blink events use blendshapes below.
             var rareBlink = eyeBlinkCount <= 7;
-            var blinkTarget = (rareBlink ? 0.62 : 0.28) + (closureMs > 350 ? 0.25 : 0) + (halfLidTremor ? 0.12 : 0);
+            var blinkTarget = (rareBlink ? 0.62 : 0.28) + (closureMs > 350 ? 0.25 : 0);
             if (eyeBlinkCount >= 18) blinkTarget -= 0.42;
             if (blinkNow && closureMs < 120) blinkTarget -= 0.16;
             blinkRelaxation += (Math.max(0, Math.min(1, blinkTarget)) - blinkRelaxation) * 0.12;
@@ -1296,8 +1318,16 @@
             var blendCats = result && result.faceBlendshapes && result.faceBlendshapes[0] ? result.faceBlendshapes[0].categories : [];
             var blend = {};
             var bioBlinkL = 0, bioBlinkR = 0;
-            for (var bi = 0; bi < blendCats.length; bi++) blend[blendCats[bi].categoryName] = blendCats[bi].score || 0;
-            bioBlinkL = blend.eyeBlinkLeft || 0; bioBlinkR = blend.eyeBlinkRight || 0;
+            for (var bi = 0; bi < blendCats.length; bi++) {
+              var category = blendCats[bi];
+              if (category && category.categoryName) blend[category.categoryName] = Number(category.score) || 0;
+            }
+            // Blink detection is sourced exclusively from FaceLandmarker blendshapes.
+            // eyeOpenL/eyeOpenR above are geometric aperture diagnostics, not blink scores.
+            bioBlinkL = blend.eyeBlinkLeft || 0;
+            bioBlinkR = blend.eyeBlinkRight || 0;
+            bioBlinkSignalSamples.push({ t: timestamp, l: bioBlinkL, r: bioBlinkR });
+            while (bioBlinkSignalSamples.length && timestamp - bioBlinkSignalSamples[0].t > 3000) bioBlinkSignalSamples.shift();
             processBioBlink(timestamp, bioBlinkL, bioBlinkR);
             blinkNow = bioBlinkL > 0.5 && bioBlinkR > 0.5;
             eyeLastBlink = blinkNow;
@@ -1404,6 +1434,16 @@
     return c;
   }
 
+  function getMaxBlinkSignal(now) {
+    while (bioBlinkSignalSamples.length && now - bioBlinkSignalSamples[0].t > 3000) bioBlinkSignalSamples.shift();
+    var maxL = 0, maxR = 0;
+    for (var i = 0; i < bioBlinkSignalSamples.length; i++) {
+      if (bioBlinkSignalSamples[i].l > maxL) maxL = bioBlinkSignalSamples[i].l;
+      if (bioBlinkSignalSamples[i].r > maxR) maxR = bioBlinkSignalSamples[i].r;
+    }
+    return 'L ' + maxL.toFixed(3) + ' / R ' + maxR.toFixed(3);
+  }
+
   function renderHudDiagnostics(fps, frameMs) {
     if (!diagPanel || diagPanel.hidden) return;
     diagFps.textContent = frameDeltaMsEma > 0 ? (1000 / frameDeltaMsEma).toFixed(0) : '—';
@@ -1416,19 +1456,18 @@
     if (diagInferenceCounts) diagInferenceCounts.textContent = inferenceSuccessCount + ' / ' + inferenceSkippedCount;
     if (diagLeftEye) diagLeftEye.textContent = leftEyeOpenDiag === null ? '—' : leftEyeOpenDiag.toFixed(3);
     if (diagRightEye) diagRightEye.textContent = rightEyeOpenDiag === null ? '—' : rightEyeOpenDiag.toFixed(3);
+    if (diagMaxBlink) diagMaxBlink.textContent = getMaxBlinkSignal(performance.now());
     if (diagBlinks) diagBlinks.textContent = String(eyeBlinkCount);
     if (diagLastBlink) diagLastBlink.textContent = blinkEventAt ? Math.max(0, (performance.now() - blinkEventAt) / 1000).toFixed(1) + ' s' : '—';
     if (diagTracking) diagTracking.textContent = eyeTrackingActive ? eyeCaptureMethod + (isInferencing ? ' · BUSY' : ' · ACTIVE') + ' · LT ' + inferenceLongTaskMs.toFixed(0) + 'ms' : 'OFF';
     diagDelegate.textContent = eyeTrackingActive ? activeDelegate : '—';
     diagQuality.textContent = qualityNames[qualityLevel];
-    diagAudio.textContent = audioCtx ? audioCtx.state : (htmlAudio ? (htmlAudio.paused ? 'paused' : 'running') : '—');
+    diagAudio.textContent = getAudioDiagnosticState();
     if (diagImmersion) diagImmersion.textContent = Math.round(immersionIndex * 100) + '%';
   }
 
 
     var bioBlinkWasClosed = false;
-  var blinkCooldown = 450;
-  var lastBlinkRegisteredAt = 0;
   function processBioBlink(now, leftBlink, rightBlink) {
     var fullBlink = leftBlink > 0.5 && rightBlink > 0.5;
     if (fullBlink && !bioBlinkWasClosed) {
