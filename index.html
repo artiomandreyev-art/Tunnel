@@ -194,9 +194,20 @@
       <button id="btn-audio">Звук: Выкл</button>
       <button id="btn-camera">Камера: Выкл</button>
       <button id="btn-words" aria-expanded="false">Слова</button>
+      <button id="btn-soft-exit" type="button">Завершить мягко</button>
     </div>
   </div>
   <div class="intention-box" id="intention-box" hidden>
+    <label for="pa-affirmation-theme" style="font-size:11px;color:#aab8d2">Тема голосовых установок</label>
+    <select id="pa-affirmation-theme" style="background:#090d1a;color:#e6dfd3;border:1px solid rgba(82,111,155,.38);border-radius:8px;padding:8px;font-size:12px">
+      <option value="calm">Глубокий покой и снятие тревоги</option>
+      <option value="energy">Восстановление энергии</option>
+      <option value="clarity">Уверенность и ясность</option>
+      <option value="none">Без голосовых установок (только звук)</option>
+    </select>
+    <label for="pa-voice-file" style="font-size:11px;color:#aab8d2">Локальная аудиоустановка (.mp3 / .m4a / .wav)</label>
+    <input id="pa-voice-file" type="file" accept="audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav" style="font-size:11px;color:#c8bdd6">
+    <audio id="pa-voice-audio" preload="none" style="display:none"></audio>
     <div class="intention-input-row">
       <input id="inp-intention" type="text" maxlength="90" placeholder="Введите личную установку...">
       <button id="btn-clear-int" title="Очистить">✕</button>
@@ -231,6 +242,9 @@
   <button id="btn-audio-test" type="button" style="pointer-events:auto;margin-top:6px">Тест звука</button>
   <div id="audio-diagnostic" role="status" aria-live="polite" style="font-size:11px;line-height:1.35;margin-top:6px;max-width:100%;overflow-wrap:anywhere">Диагностика аудио: ожидание теста</div>
   <div class="diag-row"><span>Immersion</span><b id="pa-diag-immersion">0%</b></div>
+  <div class="diag-row"><span>Phase</span><b id="pa-diag-phase">PACING</b></div>
+  <div class="diag-row"><span>Gaze</span><b id="pa-diag-gaze">0%</b></div>
+  <div class="diag-row"><span>Bio state</span><b id="pa-diag-bio">—</b></div>
 </div>
 
 <script>
@@ -260,6 +274,7 @@
   var diagQuality = document.getElementById('pa-diag-quality');
   var diagAudio = document.getElementById('pa-diag-audio');
   var diagImmersion = document.getElementById('pa-diag-immersion');
+  // Pupil diameter is intentionally not estimated from the front RGB camera.
   var btnAudio = document.getElementById('btn-audio');
   var btnAudioTest = document.getElementById('btn-audio-test');
   var btnCamera = document.getElementById('btn-camera');
@@ -316,6 +331,25 @@
   var eyeIrisSizeSmoothed = 0.28;
   var eyeStableSince = 0;
   var tunnelStrength = 0;
+  // BioStateTracker / SessionDirector: inference stays in the existing MediaPipe
+  // callback; render() only consumes smoothed, low-cost state.
+  var bioGazeSamples = [];
+  var bioBlinkTimes = [];
+  var bioBlinkStart = 0;
+  var bioBlinkRelax = 0.5;
+  var bioPhase = 'PACING';
+  var bioPhaseTarget = 'PACING';
+  var softExitRequested = false;
+  var sessionStartAt = performance.now();
+  var bioLastVoiceAt = 0;
+  var bioVoiceBusy = false;
+  var bioBreathPhase = 0;
+  var bioFog = 0;
+  var bioFlightEase = 0;
+  var bioReorient = 0;
+  var paVoiceFileUrl = null;
+  var paVoiceElement = null;
+
 
   var audioDiagnostic = document.getElementById('audio-diagnostic');
   function showAudioDiagnostic(message) { if (audioDiagnostic) audioDiagnostic.textContent = message; }
@@ -1294,7 +1328,12 @@
             eyeGaze.textContent = stability.toFixed(0) + '% стаб.';
             var blendCats = result && result.faceBlendshapes && result.faceBlendshapes[0] ? result.faceBlendshapes[0].categories : [];
             var blend = {};
+            var bioBlinkL = 0, bioBlinkR = 0;
             for (var bi = 0; bi < blendCats.length; bi++) blend[blendCats[bi].categoryName] = blendCats[bi].score || 0;
+            bioBlinkL = blend.eyeBlinkLeft || 0; bioBlinkR = blend.eyeBlinkRight || 0;
+            BioStateTracker_update(timestamp, bioBlinkL, bioBlinkR,
+              (leftIris.x-leftOuter.x)/Math.max(0.001,leftInner.x-leftOuter.x),
+              (leftIris.y+rightIris.y)*0.5, true);
             var browTension = Math.max(blend.browDownLeft || 0, blend.browDownRight || 0);
             var jawTension = blend.jawForward || 0;
             var browGeneral = ((blend.browDownLeft || 0) + (blend.browDownRight || 0)) * 0.5;
@@ -1411,6 +1450,97 @@
     if (diagImmersion) diagImmersion.textContent = Math.round(immersionIndex * 100) + '%';
   }
 
+
+  function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
+    // A 2.5 s gaze window; normalized positions are relative to the eye corners.
+    if (valid && isFinite(gazeX) && isFinite(gazeY)) {
+      bioGazeSamples.push({t:now, x:gazeX, y:gazeY});
+      while (bioGazeSamples.length && now-bioGazeSamples[0].t>2500) bioGazeSamples.shift();
+    }
+    if (bioGazeSamples.length >= 5) {
+      var mx=0, my=0;
+      for (var i=0;i<bioGazeSamples.length;i++){mx+=bioGazeSamples[i].x;my+=bioGazeSamples[i].y;}
+      mx/=bioGazeSamples.length; my/=bioGazeSamples.length;
+      var variance=0;
+      for (var j=0;j<bioGazeSamples.length;j++){
+        var dx=bioGazeSamples[j].x-mx, dy=bioGazeSamples[j].y-my;
+        variance += dx*dx+dy*dy;
+      }
+      variance/=bioGazeSamples.length;
+      var windowStability=Math.max(0,Math.min(1,1-Math.sqrt(variance)*8.5));
+      gazeStability += (windowStability-gazeStability)*0.10;
+    }
+    var blinkNow=(blinkL>0.5 || blinkR>0.5);
+    if (blinkNow && !bioBlinkStart) bioBlinkStart=now;
+    if (!blinkNow && bioBlinkStart) {
+      var duration=now-bioBlinkStart;
+      bioBlinkTimes.push({t:now,d:duration});
+      while(bioBlinkTimes.length && now-bioBlinkTimes[0].t>60000) bioBlinkTimes.shift();
+      bioBlinkStart=0;
+    }
+    var recent=0, rapid=0, longSoft=0;
+    for(var k=0;k<bioBlinkTimes.length;k++){
+      if(now-bioBlinkTimes[k].t<30000){recent++; if(bioBlinkTimes[k].d<180) rapid++; if(bioBlinkTimes[k].d>350) longSoft++;}
+    }
+    var blinkTarget=Math.max(0.12,Math.min(1,0.68 + Math.min(0.18,longSoft*0.06) -
+      Math.max(0,recent-12)*0.035 - rapid*0.025));
+    if(blinkNow && blinkL>0.25 && blinkL<0.45 && blinkR>0.25 && blinkR<0.45) blinkTarget=Math.max(blinkTarget,0.78);
+    bioBlinkRelax += (blinkTarget-bioBlinkRelax)*0.035;
+    blinkRelaxation += (bioBlinkRelax-blinkRelaxation)*0.045;
+  }
+
+  function SessionDirector_update(now) {
+    var elapsed=(now-sessionStartAt)/1000;
+    var returning=softExitRequested || elapsed>=870;
+    if(returning) bioPhaseTarget='REORIENTATION';
+    else if(immersionIndex>0.65) bioPhaseTarget='DEEPENING';
+    else if(gazeStability>0.75) bioPhaseTarget='FIXATION';
+    else bioPhaseTarget='PACING';
+    if(bioPhase!==bioPhaseTarget) bioPhase=bioPhaseTarget;
+    var target=bioPhase==='REORIENTATION'?1:(bioPhase==='DEEPENING'?0.92:(bioPhase==='FIXATION'?0.62:0.18));
+    bioReorient += (target-bioReorient)*0.012;
+    bioFog += ((bioPhase==='DEEPENING'?0.58:(bioPhase==='FIXATION'?0.30:0.12))-bioFog)*0.018;
+    bioFlightEase += (((bioPhase==='DEEPENING')?0.48:((bioPhase==='REORIENTATION')?0.82:((bioPhase==='FIXATION')?0.72:1.0)))-bioFlightEase)*0.015;
+    if (diagPanel && !diagPanel.hidden) {
+      var ph=document.getElementById('pa-diag-phase'), gz=document.getElementById('pa-diag-gaze'), bi=document.getElementById('pa-diag-bio');
+      if(ph) ph.textContent=bioPhase;
+      if(gz) gz.textContent=Math.round(gazeStability*100)+'%';
+      if(bi) bi.textContent='B '+blinkRelaxation.toFixed(2)+' · F '+faceCalm.toFixed(2);
+    }
+  }
+
+  function maybeSpeakAffirmation(now) {
+    var theme=document.getElementById('pa-affirmation-theme');
+    var themeValue=theme?theme.value:'none';
+    var eligible=audioEnabled && !isPaused && immersionIndex>0.60 && gazeStability>0.68 &&
+      faceCalm>0.42 && bioPhase!=='REORIENTATION' && themeValue!=='none';
+    if(!eligible || bioVoiceBusy || now-bioLastVoiceAt<26000) return;
+    // Deliver only in the exhale half of a slow 10 s breathing cycle.
+    var breath=(simTime%10)/10;
+    if(breath<0.55 || breath>0.88) return;
+    var file=document.getElementById('pa-voice-audio');
+    if(file && file.src && file.paused && file.readyState>=2) {
+      bioVoiceBusy=true; bioLastVoiceAt=now;
+      file.volume=0.16;
+      var play=file.play();
+      if(play && play.then) play.then(function(){bioVoiceBusy=false;}).catch(function(){bioVoiceBusy=false;});
+      else bioVoiceBusy=false;
+      return;
+    }
+    if(typeof window.speechSynthesis==='undefined') return;
+    var phrases={
+      calm:['С каждым выдохом можно отпускать напряжение.','Сейчас достаточно просто быть здесь.','Покой может приходить мягко, в своём темпе.'],
+      energy:['Я позволяю себе спокойно восстановить силы.','Каждый вдох приносит ясность и свежесть.','Я возвращаюсь к себе с лёгкостью.'],
+      clarity:['Ясность приходит без усилия.','Я могу выбирать спокойно и уверенно.','Моё внимание устойчиво, мой следующий шаг ясен.']
+    };
+    var list=phrases[themeValue]||phrases.calm;
+    var utterance=new SpeechSynthesisUtterance(list[Math.floor(Math.random()*list.length)]);
+    utterance.lang='ru-RU'; utterance.rate=0.78; utterance.pitch=0.88; utterance.volume=0.30;
+    bioVoiceBusy=true; bioLastVoiceAt=now;
+    utterance.onend=utterance.onerror=function(){bioVoiceBusy=false;};
+    window.speechSynthesis.speak(utterance);
+  }
+
   function updateAudioState() {
     var depth = Math.max(0, Math.min(1, immersionIndex));
     if (audioEnabled && filterNode && audioBusGain && audioCtx && audioCtx.state === 'running') {
@@ -1419,7 +1549,7 @@
       // Громкость не модулируется: только плавная глубинная окраска фильтра.
       audioBusGain.gain.setTargetAtTime(0.82, audioNow, 1.0);
       // Левый генератор остаётся 108 Гц; правый плавно снижается с 118 до 112.5 Гц.
-      if (osc2) osc2.frequency.setTargetAtTime(118.0 - 5.5 * depth, audioNow, 1.8);
+      if (osc2) osc2.frequency.setTargetAtTime(118.0 - 13.5 * depth, audioNow, 1.8);
       if (noiseGain) noiseGain.gain.setTargetAtTime(0.025 + 0.018 * (1 - depth), audioNow, 1.6);
     }
     if (audioEnabled && htmlAudio && !htmlAudio.paused && !isPaused) {
@@ -1455,13 +1585,15 @@
     }
 
     // Сеанс рассчитан на 15 минут; последние 30 секунд — обязательная реориентация.
-    var phaseReturn = smoothstep(870.0, 900.0, simTime);
+    SessionDirector_update(perfNow);
+    maybeSpeakAffirmation(perfNow);
+    var phaseReturn = Math.max(smoothstep(870.0, 900.0, simTime), bioReorient);
     var phase2to3 = smoothstep(0.42, 0.72, immersionIndex) * (1.0 - phaseReturn);
     // Ядро не пульсирует: глубина и яркость его свечения не зависят от временных циклов.
     var purkinjeDim = 1.0;
     // Однонаправленная скорость туннеля определяется биометрией глаз и мимики.
     var biometricFlow = 0.18 + 0.82 * immersionIndex + 0.16 * gazeStability + 0.12 * faceCalm;
-    var adaptedFlowSpeed = Math.max(0.08, Math.min(1.35, biometricFlow * bgSpeed));
+    var adaptedFlowSpeed = Math.max(0.045, Math.min(1.35, biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase)));
 
     // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
     var colorTracking = eyeTrackingActive;
@@ -1576,6 +1708,17 @@
         ctx.globalAlpha = ringAlpha * blinkTension * 0.34;
         ctx.drawImage(paletteSprites.lavender, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
       }
+      ctx.restore();
+    }
+
+
+    // Cached-sprite fog veil: composited softly, never flashes or allocates gradients.
+    if (qualityLevel < 3 && bioFog > 0.005) {
+      ctx.save();
+      ctx.globalCompositeOperation='source-over';
+      ctx.globalAlpha=Math.min(0.30,bioFog*0.34);
+      var fogSize=minDim*(1.55+bioFog*0.22);
+      ctx.drawImage(hazeSprite, fixationX-fogSize/2, fixationY-fogSize/2, fogSize, fogSize);
       ctx.restore();
     }
 
@@ -1850,6 +1993,8 @@
       cancelEyeInferenceSchedule();
       btnToggle.classList.remove('active');
       btnToggle.title = 'Сеанс приостановлен.';
+      if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch(e) {} }
+      if (paVoiceElement && !paVoiceElement.paused) paVoiceElement.pause();
       if (audioEnabled && htmlAudio && !htmlAudio.paused) {
         try { htmlAudio.pause(); } catch (e) {}
       }
@@ -1895,6 +2040,22 @@
     }
   });
 
+
+
+  var softExitButton=document.getElementById('btn-soft-exit');
+  if(softExitButton) softExitButton.addEventListener('click',function(e){
+    e.stopPropagation(); softExitRequested=true; SessionDirector_update(performance.now()); scheduleHudHide();
+  });
+  var voiceFileInput=document.getElementById('pa-voice-file');
+  paVoiceElement=document.getElementById('pa-voice-audio');
+  if(voiceFileInput && paVoiceElement) voiceFileInput.addEventListener('change',function(){
+    if(paVoiceFileUrl) URL.revokeObjectURL(paVoiceFileUrl);
+    var f=this.files && this.files[0];
+    if(!f){paVoiceFileUrl=null;paVoiceElement.removeAttribute('src');return;}
+    if(!/audio\/(mpeg|mp4|wav|x-wav)/i.test(f.type) && !/\.(mp3|m4a|wav)$/i.test(f.name)){this.value='';return;}
+    paVoiceFileUrl=URL.createObjectURL(f); paVoiceElement.src=paVoiceFileUrl; paVoiceElement.load();
+    scheduleHudHide();
+  });
 
   btnCamera.addEventListener('click', function(e) {
     e.stopPropagation();
