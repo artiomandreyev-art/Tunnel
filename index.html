@@ -332,6 +332,17 @@
   </div>
 </div>
 
+<button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
+<div id="pa-diagnostics" hidden aria-live="off">
+  <div class="diag-row"><span>FPS</span><b id="pa-diag-fps">—</b></div>
+  <div class="diag-row"><span>Render ms</span><b id="pa-diag-frame">—</b></div>
+  <div class="diag-row"><span>Frame delta ms</span><b id="pa-diag-delta">—</b></div>
+  <div class="diag-row"><span>Detect ms</span><b id="pa-diag-detect">—</b></div>
+  <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
+  <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
+  <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
+</div>
+
 <script>
 (function() {
   var canvas = document.getElementById('abyss-canvas');
@@ -1982,8 +1993,16 @@
 
   window.addEventListener('pagehide', stopEyeTracking);
 
-  diagToggle.addEventListener('click', function(e) { e.stopPropagation(); diagPanel.hidden = !diagPanel.hidden; });
-  diagPanel.addEventListener('click', function(e) { e.stopPropagation(); });
+  if (diagToggle && diagPanel) {
+    diagToggle.addEventListener('click', function(e) {
+      e.preventDefault(); e.stopPropagation();
+      diagPanel.hidden = !diagPanel.hidden;
+      diagToggle.setAttribute('aria-expanded', String(!diagPanel.hidden));
+    });
+    diagPanel.addEventListener('click', function(e) { e.stopPropagation(); });
+  } else {
+    console.error('PORTA ABYSSI: DIAG elements were not found; diagnostics unavailable.');
+  }
 
   paraLayer.style.fontSize = customFontSize + 'px';
   loadSettings();
@@ -1991,17 +2010,6 @@
   scheduleHudHide();
 })();
 </script>
-
-<button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
-<div id="pa-diagnostics" hidden aria-live="off">
-  <div class="diag-row"><span>FPS</span><b id="pa-diag-fps">—</b></div>
-  <div class="diag-row"><span>Render ms</span><b id="pa-diag-frame">—</b></div>
-  <div class="diag-row"><span>Frame delta ms</span><b id="pa-diag-delta">—</b></div>
-  <div class="diag-row"><span>Detect ms</span><b id="pa-diag-detect">—</b></div>
-  <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
-  <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
-  <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
-</div>
 
 </body>
 </html>
