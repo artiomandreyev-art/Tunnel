@@ -295,14 +295,6 @@
   <div class="sliders">
     <div class="control-item">
       <div class="control-label">
-        <span>Базовый цикл дыхания</span>
-        <span id="val-core">10.5 с</span>
-      </div>
-      <input id="inp-core" type="range" min="8" max="16" step="0.5" value="10.5">
-    </div>
-
-    <div class="control-item">
-      <div class="control-label">
         <span>Глубина погружения (скорость)</span>
         <span id="val-bg">1.0x</span>
       </div>
@@ -408,6 +400,9 @@
   var vanishingX = 0, vanishingY = 0;
   var tunnelSpeed = 0.18;
   var tunnelSpeedTarget = 0.18;
+  var currentTunnelSpeed = 0.18;
+  var tunnelTravel = 0;
+  var tunnelStep = 0;
   var paletteSprites = null;
   var colorMix = { core:0, rings:0, peripheral:0, velvet:0, gold:0 };
   var eyeIrisSizeTarget = 0.28;
@@ -425,12 +420,10 @@
   var phaseStatus = document.getElementById('phase-status');
   var valIntMode = document.getElementById('val-int-mode');
   var inpIntention = document.getElementById('inp-intention');
-  var inpCore = document.getElementById('inp-core');
   var inpBg = document.getElementById('inp-bg');
   var inpIntOp = document.getElementById('inp-int-op');
   var inpFontSize = document.getElementById('inp-font-size');
 
-  var valCore = document.getElementById('val-core');
   var valBg = document.getElementById('val-bg');
   var valIntOp = document.getElementById('val-int-op');
   var valFontSize = document.getElementById('val-font-size');
@@ -440,21 +433,18 @@
   var dpr = 1;
 
   var isPaused = false;
-  var baseCorePeriod = 10.5;
   var bgSpeed = 1.0;
   var particleCount = 46;
   var jndContrast = 0.65;
   var autoWordsEnabled = false, autoWordIndex = 0, autoWordElapsed = 0, manualIntention = '';
   var autoWordList = ['Спокойствие','Тишина','Равновесие','Расслабление','Внимание','Ясность','Осознанность','Сосредоточенность','Уверенность','Смелость','Решительность','Сила','Свобода','Развитие','Целостность','Гармония'];
-  // Кольцевые фронты рождаются только дыхательным импульсом в точке фиксации.
-  var breathRings = [];
-  var lastBreathPhase = null;
   var customFontSize = 18;
   var soundLevel = 0.72;
   var inpVolume = document.getElementById('inp-volume');
   var valVolume = document.getElementById('val-volume');
   var userIntention = '';
   var intentionSetTime = 0;
+  var textOpacitySmoothed = 0;
 
   var particles = [];
   var simTime = 0;
@@ -537,7 +527,7 @@
   var audioCtx = null;
   var masterGain = null;
   var filterNode = null;
-  var breathGain = null;
+  var audioBusGain = null;
   var noiseSource = null;
   var noiseGain = null;
   var osc2 = null;
@@ -687,10 +677,10 @@
     filterNode.frequency.setValueAtTime(850, now);
     filterNode.Q.setValueAtTime(0.7, now);
 
-    breathGain = audioCtx.createGain();
-    breathGain.gain.setValueAtTime(0.82, now);
-    filterNode.connect(breathGain);
-    breathGain.connect(masterGain);
+    audioBusGain = audioCtx.createGain();
+    audioBusGain.gain.setValueAtTime(0.82, now);
+    filterNode.connect(audioBusGain);
+    audioBusGain.connect(masterGain);
     var noiseBuffer = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * 2), audioCtx.sampleRate);
     var noiseData = noiseBuffer.getChannelData(0), noiseState = 0;
     for (var ni = 0; ni < noiseData.length; ni++) {
@@ -879,7 +869,6 @@
   function saveSettings() {
     try {
       localStorage.setItem('pa_intention', userIntention);
-      localStorage.setItem('pa_core', baseCorePeriod.toString());
       localStorage.setItem('pa_bg', bgSpeed.toString());
       localStorage.setItem('pa_visibility', jndContrast.toString());
       localStorage.setItem('pa_font', customFontSize.toString());
@@ -889,16 +878,11 @@
 
   function loadSettings() {
     try {
+      localStorage.removeItem('pa_core');
       var savedInt = localStorage.getItem('pa_intention');
       if (savedInt !== null) {
         inpIntention.value = savedInt;
         updateIntentionText(savedInt, true);
-      }
-      var savedCore = localStorage.getItem('pa_core');
-      if (savedCore !== null) {
-        baseCorePeriod = parseFloat(savedCore);
-        inpCore.value = baseCorePeriod;
-        valCore.textContent = baseCorePeriod.toFixed(1) + ' с';
       }
       var savedBg = localStorage.getItem('pa_bg');
       if (savedBg !== null) {
@@ -987,27 +971,13 @@
     particles.push(createParticle(true));
   }
 
-  function getBreathState(t, period) {
-    var phase = (t % period) / period;
-    var inhaleRatio = 0.38;
-    if (phase < inhaleRatio) {
-      var u = phase / inhaleRatio;
-      return 0.5 - 0.5 * Math.cos(u * Math.PI);
-    } else {
-      var v = (phase - inhaleRatio) / (1.0 - inhaleRatio);
-      return 0.5 + 0.5 * Math.cos(v * Math.PI);
-    }
-  }
-
   function formatTime(sec) {
     var m = Math.floor(sec / 60);
     var s = Math.floor(sec % 60);
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
 
-  // Дыхательная дымка: рассеянные облачные фрагменты без читаемого кольцевого контура.
-  // Статические текстуры дымки создаются один раз; в кадре выполняется только drawImage.
-  var breathSprites = null;
+  // Статические текстуры сцены создаются один раз; в кадре выполняется только drawImage.
   var lensSprite = null;
   var hazeSprite = null;
   function makeSoftSprite(rgb, size, innerAlpha, middleAlpha) {
@@ -1023,13 +993,7 @@
     g.fillRect(0, 0, size, size);
     return c;
   }
-  function initBreathSprites() {
-    if (breathSprites) return;
-    breathSprites = [
-      makeSoftSprite('185,201,223', 128, 0.78, 0.34),
-      makeSoftSprite('141,174,211', 128, 0.78, 0.34),
-      makeSoftSprite('105,117,169', 128, 0.78, 0.34)
-    ];
+  function initSceneSprites() {
     hazeSprite = makeSoftSprite('91,112,163', 256, 1.0, 0.42);
     var lc = document.createElement('canvas'); lc.width = lc.height = 256;
     var lg = lc.getContext('2d');
@@ -1042,7 +1006,7 @@
     lg.fillStyle = lgrad; lg.fillRect(0, 0, 256, 256);
     lensSprite = lc;
   }
-  initBreathSprites();
+  initSceneSprites();
   function initPaletteSprites() {
     if (paletteSprites) return;
     paletteSprites = {
@@ -1060,38 +1024,6 @@
     };
   }
   initPaletteSprites();
-  function drawBreathCloud(x, y, radius, progress, layer, strength, dim) {
-    if (qualityLevel >= 3 || radius < 1 || progress <= 0) return;
-    var fadeIn = smoothstep(0.025, 0.24, progress);
-    var fadeOut = 1 - smoothstep(0.76, 1.0, progress);
-    var envelope = fadeIn * fadeOut * strength * dim;
-    if (envelope <= 0.001) return;
-    var phase = progress * 2.4 + layer * 1.91;
-    var sprite = breathSprites[layer] || breathSprites[0];
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    for (var i = 0; i < (qualityLevel === 0 ? 12 : qualityLevel === 1 ? 8 : qualityLevel === 2 ? 4 : 0); i++) {
-      var seed = i * 127.1 + layer * 311.7;
-      var n1 = Math.abs((Math.sin(seed) * 43758.5453) % 1);
-      var n2 = Math.abs((Math.sin(seed * 1.73 + 19.19) * 24634.6345) % 1);
-      var angle = i * 2.399963 + n1 * 1.8 + phase * (0.12 + n2 * 0.08);
-      var radial = radius * (0.58 + n2 * 0.78);
-      var drift = Math.sin(phase + seed) * radius * 0.025;
-      var px = x + Math.cos(angle) * radial + drift;
-      var py = y + Math.sin(angle) * radial * (0.72 + n1 * 0.48) - drift * 0.6;
-      var blob = Math.max(5, Math.min(42, radius * (0.035 + n1 * 0.055)));
-      var alpha = envelope * (0.010 + n2 * 0.022);
-      var size = blob * 5.2;
-      ctx.globalAlpha = Math.min(0.22, alpha * 1.15);
-      ctx.drawImage(sprite, px - size / 2, py - size / 2, size, size);
-    }
-    // Широкая вуаль — тот же спрайт, растянутый без новых градиентов.
-    ctx.globalAlpha = Math.min(0.10, 0.018 * envelope);
-    var hazeSize = radius * 2.84;
-    ctx.drawImage(sprite, x - hazeSize / 2, y - hazeSize / 2, hazeSize, hazeSize);
-    ctx.restore();
-  }
-
   function setEyeStatus(message) {
     if (eyeStatus) eyeStatus.textContent = message;
   }
@@ -1496,8 +1428,29 @@
     if (diagImmersion) diagImmersion.textContent = Math.round(immersionIndex * 100) + '%';
   }
 
+  function updateAudioState() {
+    var depth = Math.max(0, Math.min(1, immersionIndex));
+    if (audioEnabled && filterNode && audioBusGain && audioCtx && audioCtx.state === 'running') {
+      var audioNow = audioCtx.currentTime;
+      filterNode.frequency.setTargetAtTime(850.0 - 530.0 * depth, audioNow, 1.15);
+      // Громкость не модулируется: только плавная глубинная окраска фильтра.
+      audioBusGain.gain.setTargetAtTime(0.82, audioNow, 1.0);
+      // Левый генератор остаётся 108 Гц; правый плавно снижается с 118 до 112.5 Гц.
+      if (osc2) osc2.frequency.setTargetAtTime(118.0 - 5.5 * depth, audioNow, 1.8);
+      if (noiseGain) noiseGain.gain.setTargetAtTime(0.025 + 0.018 * (1 - depth), audioNow, 1.6);
+    }
+    if (audioEnabled && htmlAudio && !htmlAudio.paused && !isPaused) {
+      htmlAudio.volume = Math.max(0, Math.min(1, 0.52 * soundLevel));
+    }
+  }
+
   function render() {
     var perfNow = performance.now();
+    if (lastFrameStart && (perfNow - lastFrameStart) < 16.6) {
+      if (!isPaused && !document.hidden) rafId = window.requestAnimationFrame(render);
+      return;
+    }
+    lastFrameStart = perfNow;
     var now = perfNow;
     var rawDt = Math.max(0, (now - lastTime) / 1000);
     var safeDt = Math.min(rawDt, 0.033);
@@ -1508,11 +1461,10 @@
 
     if (!isPaused) {
       simTime += dt;
-      if (autoWordsEnabled) {
+      if (autoWordsEnabled && immersionIndex >= 0.50) {
         autoWordElapsed += dt;
-        var wordInterval = Math.max(2.5, 5 / Math.max(0.4, bgSpeed));
-        if (autoWordElapsed >= wordInterval) {
-          autoWordElapsed %= wordInterval;
+        if (autoWordElapsed >= 8.5) {
+          autoWordElapsed = 0;
           autoWordIndex = (autoWordIndex + 1) % autoWordList.length;
           updateIntentionText(autoWordList[autoWordIndex], true);
         }
@@ -1522,14 +1474,11 @@
     // Сеанс рассчитан на 15 минут; последние 30 секунд — обязательная реориентация.
     var phaseReturn = smoothstep(870.0, 900.0, simTime);
     var phase2to3 = smoothstep(0.42, 0.72, immersionIndex) * (1.0 - phaseReturn);
-
-    var effectivePeriod = baseCorePeriod * (1.0 + 0.32 * phase2to3 * (1.0 - phaseReturn));
-    var purkinjeDim = 1.0 - 0.32 * phase2to3 * (1.0 - phaseReturn);
-    var effectiveFlowSpeed = bgSpeed * (1.0 - 0.25 * phase2to3 * (1.0 - phaseReturn));
-    var gazeAdaptationFactor = (eyeTrackingActive && eyeAdaptationEnabled) ? lerp(0.97, 1.03, eyeAdaptationSmoothed) : 1.0;
-    var immersionSlow = 1.0 - 0.34 * immersionIndex;
-    var adaptedFlowSpeed = effectiveFlowSpeed * gazeAdaptationFactor * immersionSlow;
-    effectivePeriod *= (1.0 + 0.18 * immersionIndex);
+    // Ядро не пульсирует: глубина и яркость его свечения не зависят от временных циклов.
+    var purkinjeDim = 1.0;
+    // Однонаправленная скорость туннеля определяется биометрией глаз и мимики.
+    var biometricFlow = 0.18 + 0.82 * immersionIndex + 0.16 * gazeStability + 0.12 * faceCalm;
+    var adaptedFlowSpeed = Math.max(0.08, Math.min(1.35, biometricFlow * bgSpeed));
 
     // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
     var colorTracking = eyeTrackingActive;
@@ -1544,8 +1493,17 @@
     var blinkTension = Math.max(0, Math.min(1, (eyeBlinkCount - 7) / 13));
     var ringRelax = Math.max(0, Math.min(1, blinkRelaxation * (1 - blinkTension)));
     var velvetMix = immersionIndex > 0.7 ? smoothstep(0.7, 0.95, immersionIndex) * faceCalm : 0;
-    tunnelSpeedTarget = adaptedFlowSpeed * (1 - 0.62 * immersionIndex);
+    tunnelSpeedTarget = adaptedFlowSpeed;
     tunnelSpeed += (tunnelSpeedTarget - tunnelSpeed) * 0.05;
+    currentTunnelSpeed = tunnelSpeed;
+    if (!isPaused) {
+      var previousTunnelTravel = tunnelTravel;
+      tunnelTravel = (tunnelTravel + currentTunnelSpeed * safeDt) % 1.0;
+      tunnelStep = tunnelTravel - previousTunnelTravel;
+      if (tunnelStep < 0) tunnelStep += 1.0;
+    } else {
+      tunnelStep = 0;
+    }
     var targetVanishingX = width * (0.5 + (eyeGazePositionSmoothed - 0.5) * 0.16);
     var targetVanishingY = height * (0.45 + (eyeGazeYSmoothed - 0.5) * 0.12);
     if (!vanishingX) { vanishingX = targetVanishingX; vanishingY = targetVanishingY; }
@@ -1570,22 +1528,7 @@
     var maxDim = Math.max(width, height);
     var diagHalf = Math.sqrt(cx * cx + cy * cy);
 
-    var breathWave = getBreathState(simTime, effectivePeriod);
-
-    if (audioEnabled && filterNode && breathGain && audioCtx && audioCtx.state === 'running') {
-      var audioNow = audioCtx.currentTime;
-      filterNode.frequency.setTargetAtTime((650.0 + breathWave * 450.0) * ((eyeTrackingActive && eyeAdaptationEnabled) ? lerp(0.99, 1.01, eyeAdaptationSmoothed) : 1.0), audioNow, 0.8);
-      breathGain.gain.setTargetAtTime(0.76 + breathWave * 0.24, audioNow, 0.9);
-      var beatGap = 10.0 - 5.5 * immersionIndex;
-      if (osc2) osc2.frequency.setTargetAtTime(108.0 + beatGap, audioNow, 1.8);
-      if (noiseGain) noiseGain.gain.setTargetAtTime(0.025 + 0.018 * (1 - immersionIndex), audioNow, 1.6);
-    }
-    // HTMLAudio fallback: keep the soundtrack running for the whole active session
-    // and gently modulate its level with the same breath envelope.
-    if (audioEnabled && htmlAudio && !htmlAudio.paused && !isPaused) {
-      var fallbackVolume = (0.46 + (breathWave * 0.12)) * soundLevel;
-      htmlAudio.volume = Math.max(0.0, Math.min(1.0, fallbackVolume));
-    }
+    updateAudioState();
 
     // Скрытая глубина включается только после длительной устойчивой центральной фиксации.
     // Камера оценивает стабильность прокси взгляда, а не само периферическое зрение.
@@ -1684,33 +1627,6 @@
 
     var depthLevel = Math.max(0, Math.min(1, (bgSpeed - 0.4) / 2.1));
 
-    // Один подъём дыхательной волны = один мягкий дымчатый выброс из точки фиксации.
-    var breathPhase = (simTime % effectivePeriod) / effectivePeriod;
-    if (lastBreathPhase === null) {
-      breathRings.push({ birth: simTime, strength: 1.0, tone: 0 });
-    } else if (breathPhase < lastBreathPhase - 0.5) {
-      breathRings.push({ birth: simTime, strength: 1.0, tone: 0 });
-    }
-    lastBreathPhase = breathPhase;
-
-    var maxExitRadius = Math.sqrt(fixationX * fixationX + fixationY * fixationY) * 1.72;
-    var ringTravelTime = 8.0;
-    var ringOffsets = [0, 0.24, 0.49];
-    for (var ri = (qualityLevel >= 3 ? -1 : breathRings.length - 1); ri >= 0; ri--) {
-      var pulse = breathRings[ri];
-      var pulseAge = (simTime - pulse.birth) * adaptedFlowSpeed;
-      var pulseLife = ringTravelTime + ringOffsets[2];
-      if (pulseAge > pulseLife) { breathRings.splice(ri, 1); continue; }
-      for (var rj = 0; rj < ringOffsets.length; rj++) {
-        var age = pulseAge - ringOffsets[rj];
-        if (age < 0) continue;
-        var u = Math.min(1, age / ringTravelTime);
-        var expansion = Math.pow(u, 1.34);
-        var radius = maxExitRadius * expansion;
-        drawBreathCloud(fixationX, fixationY, radius, u, rj, pulse.strength, purkinjeDim);
-      }
-    }
-
     var desiredCount = Math.max(24, Math.round(Math.min(150, 46 + depthLevel * 150) * qualityScale));
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
@@ -1719,11 +1635,11 @@
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
       if (!isPaused) {
-        p.z -= p.vz * adaptedFlowSpeed * dt;
-        p.px1 += p.wx1 * adaptedFlowSpeed * dt;
-        p.px2 += p.wx2 * adaptedFlowSpeed * dt;
-        p.py1 += p.wy1 * adaptedFlowSpeed * dt;
-        p.py2 += p.wy2 * adaptedFlowSpeed * dt;
+        p.z -= p.vz * tunnelStep;
+        p.px1 += p.wx1 * currentTunnelSpeed * dt;
+        p.px2 += p.wx2 * currentTunnelSpeed * dt;
+        p.py1 += p.wy1 * currentTunnelSpeed * dt;
+        p.py2 += p.wy2 * currentTunnelSpeed * dt;
       }
 
       var wanderX = (Math.sin(p.px1) * 0.65 + Math.cos(p.px2) * 0.35) * p.chaosAmp;
@@ -1789,7 +1705,7 @@
     }
 
     var haloR = minDim * 0.17;
-    var haloAlpha = (0.15 + 0.018 * breathWave) * purkinjeDim;
+    var haloAlpha = 0.12 + 0.10 * gazeStability;
     ctx.save(); ctx.globalCompositeOperation = 'screen';
     ctx.globalAlpha = haloAlpha * (0.30 + 0.45 * ringRelax);
     ctx.drawImage(paletteSprites.emerald, cx - haloR, cy - haloR, haloR * 2, haloR * 2);
@@ -1801,7 +1717,7 @@
 
     var coreR = minDim * 0.022;
     ctx.save(); ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = (0.38 + gazeStability * 0.42) * purkinjeDim;
+    ctx.globalAlpha = 0.38 + gazeStability * 0.42;
     ctx.drawImage(gazeStability > 0.5 ? paletteSprites.indigo : paletteSprites.steel,
       cx - coreR * 2.4, cy - coreR * 2.4, coreR * 4.8, coreR * 4.8);
     ctx.globalAlpha = velvetMix * 0.48;
@@ -1812,7 +1728,7 @@
 
     ctx.beginPath();
     ctx.arc(cx, cy, Math.max(1.5, minDim * 0.0025), 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 252, 244, ' + Math.min(1, 0.62 * purkinjeDim).toFixed(3) + ')';
+    ctx.fillStyle = 'rgba(255, 252, 244, 0.62)';
     ctx.fill();
 
     // Compact developer feedback: each biometric channel has its own visual zone.
@@ -1825,18 +1741,23 @@
     }
 
     frameRenderMs = performance.now() - canvasRenderStart; // только Canvas-сцена, без detectForVideo() и DOM
-    if (userIntention.length > 0 && immersionIndex >= 0.55 && phaseReturn < 0.15) {
-      var immediateFade = Math.min(1.0, (simTime - intentionSetTime) / 2.5);
-      var depthBoost = 0.75 + 0.25 * smoothstep(60.0, 240.0, simTime);
-      var breathPosition = (simTime % effectivePeriod) / effectivePeriod;
-      var exhaleGate = smoothstep(0.42, 0.72, breathPosition) * (1 - smoothstep(0.92, 1.0, breathPosition));
-      var fixationGate = smoothstep(0.48, 0.62, immersionIndex);
-      var finalTextOpacity = jndContrast <= 0 ? 0 : immediateFade * jndContrast * depthBoost * purkinjeDim * exhaleGate * fixationGate;
-      paraLayer.style.opacity = finalTextOpacity.toFixed(4);
-      paraLayer.style.visibility = finalTextOpacity > 0.005 ? 'visible' : 'hidden';
+    if (userIntention.length > 0) {
+      var textAge = Math.max(0, simTime - intentionSetTime);
+      var textCycleAge = textAge % 8.5;
+      var textFadeIn = smoothstep(0.0, 2.5, textCycleAge);
+      var textFadeOut = 1.0 - smoothstep(6.0, 8.5, textCycleAge);
+      var biometricGate = smoothstep(0.46, 0.50, immersionIndex);
+      var blinkSoftening = 1.0 - 0.16 * blinkPulse;
+      var finalTextOpacity = jndContrast <= 0 ? 0 :
+        textFadeIn * textFadeOut * biometricGate * jndContrast * blinkSoftening;
+      var textEase = 1.0 - Math.exp(-Math.max(0.001, dt) / 0.22);
+      textOpacitySmoothed += (finalTextOpacity - textOpacitySmoothed) * textEase;
+      paraLayer.style.opacity = textOpacitySmoothed.toFixed(4);
+      paraLayer.style.visibility = textOpacitySmoothed > 0.005 ? 'visible' : 'hidden';
     } else {
-      paraLayer.style.opacity = '0';
-      paraLayer.style.visibility = 'hidden';
+      textOpacitySmoothed += (0 - textOpacitySmoothed) * (1.0 - Math.exp(-Math.max(0.001, dt) / 0.22));
+      paraLayer.style.opacity = textOpacitySmoothed.toFixed(4);
+      paraLayer.style.visibility = textOpacitySmoothed > 0.005 ? 'visible' : 'hidden';
     }
 
     renderMsEma = renderMsEma === null ? frameRenderMs : renderMsEma + 0.20 * (frameRenderMs - renderMsEma);
@@ -2029,12 +1950,6 @@
     }
   });
 
-  inpCore.addEventListener('input', function() {
-    baseCorePeriod = parseFloat(inpCore.value);
-    valCore.textContent = baseCorePeriod.toFixed(1) + ' с';
-    saveSettings();
-  });
-
   inpBg.addEventListener('input', function() {
     bgSpeed = parseFloat(inpBg.value);
     valBg.textContent = bgSpeed.toFixed(1) + 'x';
@@ -2055,7 +1970,7 @@
       masterGain.gain.cancelScheduledValues(t);
       masterGain.gain.setTargetAtTime(soundLevel, t, 0.08);
     }
-    if (htmlAudio) htmlAudio.volume = (0.46 + 0.06) * soundLevel;
+    if (htmlAudio) htmlAudio.volume = 0.52 * soundLevel;
     saveSettings();
   });
 
@@ -2070,9 +1985,10 @@
   btnReset.addEventListener('click', function(e) {
     e.stopPropagation();
     simTime = 0;
+    tunnelTravel = 0;
+    tunnelStep = 0;
     if (autoWordsEnabled) setAutoWords(false, true);
     manualIntention = '';
-    baseCorePeriod = 10.5;
     bgSpeed = 1.0;
     jndContrast = 0.65;
     customFontSize = 18;
