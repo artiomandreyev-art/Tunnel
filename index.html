@@ -269,6 +269,7 @@
       <div class="eye-metric"><span>Фиксация</span><strong id="eye-gaze">—</strong></div>
       <div class="eye-metric"><span>Моргание</span><strong id="eye-blink">—</strong></div>
       <div class="eye-metric"><span>Ирис (прокси)</span><strong id="eye-iris">—</strong></div>
+      <div class="eye-metric"><span>Immersion</span><strong id="eye-immersion">0%</strong></div>
     </div>
     <div id="eye-note">Видео обрабатывается на устройстве. Цвет сцены зависит от устойчивости фиксации и положения/видимого размера радужки (прокси), а не от измерения зрачка. Для первой загрузки модели нужен интернет.</div>
   </div>
@@ -341,6 +342,7 @@
   <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
   <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
   <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
+  <div class="diag-row"><span>Immersion</span><b id="pa-diag-immersion">0%</b></div>
 </div>
 
 <script>
@@ -360,6 +362,7 @@
   var diagDelegate = document.getElementById('pa-diag-delegate');
   var diagQuality = document.getElementById('pa-diag-quality');
   var diagAudio = document.getElementById('pa-diag-audio');
+  var diagImmersion = document.getElementById('pa-diag-immersion');
   var btnAudio = document.getElementById('btn-audio');
   var btnAudioTest = document.getElementById('btn-audio-test');
   var btnCamera = document.getElementById('btn-camera');
@@ -383,6 +386,13 @@
   var eyeLastBlink = false;
   var eyeBlinkCount = 0;
   var eyeBlinkWindowStart = 0;
+  var eyeBlinkTimestamps = [];
+  var eyeClosureStartedAt = 0;
+  var blinkRelaxation = 0.5;
+  var faceCalm = 0.5;
+  var gazeStability = 0.5;
+  var immersionIndex = 0;
+  var immersionDisplay = document.getElementById('eye-immersion');
   var eyeGazeHistory = [];
   var eyeAdaptation = 0;
   var eyeAdaptationEnabled = false;
@@ -520,6 +530,7 @@
   var breathGain = null;
   var noiseSource = null;
   var noiseGain = null;
+  var osc2 = null;
   var audioBuildFailed = false;
   // Single-file HTMLAudio fallback for WebViews that do not expose Web Audio.
   // Embedded MP3 loop (about five minutes) minimizes short loop-boundary gaps in restrictive WebViews.
@@ -695,9 +706,10 @@
     oscL.start();
 
     var oscR = audioCtx.createOscillator();
+    osc2 = oscR;
     var gainR = audioCtx.createGain();
     oscR.type = 'sine';
-    oscR.frequency.setValueAtTime(113.0, now);
+    oscR.frequency.setValueAtTime(118.0, now);
     gainR.gain.setValueAtTime(0.22, now);
     oscR.connect(gainR);
     gainR.connect(merger, 0, 1);
@@ -1288,6 +1300,11 @@
         eyeAdaptation = 0.5;
         eyeGazePositionTarget = 0.5;
         eyeIrisSizeTarget = 0.28;
+        gazeStability = 0;
+        faceCalm += (0.5 - faceCalm) * 0.08;
+        blinkRelaxation += (0.35 - blinkRelaxation) * 0.05;
+        immersionIndex += (0 - immersionIndex) * 0.025;
+        if (immersionDisplay) immersionDisplay.textContent = Math.round(immersionIndex * 100) + '%';
         eyeStableSince = 0;
         eyeAdaptationSmoothed += (0.5 - eyeAdaptationSmoothed) * 0.08;
         setEyeStatus('Лицо не обнаружено · расположите телефон напротив лица');
@@ -1307,11 +1324,26 @@
         var eyeOpenR = eyeDistance(rightTop, rightBottom) / Math.max(0.0001, rightEyeWidth);
         var eyeOpen = (eyeOpenL + eyeOpenR) / 2;
         var blinkNow = eyeOpen < 0.115;
-        if (blinkNow && !eyeLastBlink) eyeBlinkCount++;
+        if (blinkNow && !eyeLastBlink) {
+          eyeBlinkCount++;
+          eyeBlinkTimestamps.push(timestamp);
+          if (eyeBlinkTimestamps.length > 30) eyeBlinkTimestamps.shift();
+        }
+        if (blinkNow && !eyeClosureStartedAt) eyeClosureStartedAt = timestamp;
+        var closureMs = blinkNow && eyeClosureStartedAt ? timestamp - eyeClosureStartedAt : 0;
+        if (!blinkNow && eyeClosureStartedAt) eyeClosureStartedAt = 0;
         eyeLastBlink = blinkNow;
         if (!eyeBlinkWindowStart) eyeBlinkWindowStart = timestamp;
-        if (timestamp - eyeBlinkWindowStart > 60000) { eyeBlinkCount = 0; eyeBlinkWindowStart = timestamp; }
+        eyeBlinkTimestamps = eyeBlinkTimestamps.filter(function(t){ return timestamp - t <= 60000; });
+        eyeBlinkCount = eyeBlinkTimestamps.length;
+        if (timestamp - eyeBlinkWindowStart > 60000) eyeBlinkWindowStart = timestamp;
         eyeBlink.textContent = eyeBlinkCount + '/мин';
+        var halfLidTremor = eyeOpen >= 0.25 && eyeOpen <= 0.45;
+        var rareBlink = eyeBlinkCount <= 7;
+        var blinkTarget = (rareBlink ? 0.62 : 0.28) + (closureMs > 350 ? 0.25 : 0) + (halfLidTremor ? 0.12 : 0);
+        if (eyeBlinkCount >= 18) blinkTarget -= 0.42;
+        if (blinkNow && closureMs < 120) blinkTarget -= 0.16;
+        blinkRelaxation += (Math.max(0, Math.min(1, blinkTarget)) - blinkRelaxation) * 0.12;
         var irisDiameterProxy = (eyeDistance(lm[469], lm[471]) / Math.max(0.0001, leftEyeWidth) + eyeDistance(lm[474], lm[476]) / Math.max(0.0001, rightEyeWidth)) / 2;
         eyeIris.textContent = (irisDiameterProxy * 100).toFixed(1) + '% ширины глаза';
         // Положение радужки и её видимый размер — только визуальные прокси, не измерение зрачка.
@@ -1322,7 +1354,19 @@
         var mean = eyeGazeHistory.reduce(function(a,b){ return a+b; }, 0) / eyeGazeHistory.length;
         var variance = eyeGazeHistory.reduce(function(a,b){ return a + Math.pow(b-mean,2); }, 0) / eyeGazeHistory.length;
         var stability = Math.max(0, Math.min(100, 100 - Math.sqrt(variance) * 500));
+        gazeStability = stability / 100;
         eyeGaze.textContent = stability.toFixed(0) + '% стаб.';
+        var blendCats = result && result.faceBlendshapes && result.faceBlendshapes[0] ? result.faceBlendshapes[0].categories : [];
+        var blend = {};
+        for (var bi = 0; bi < blendCats.length; bi++) blend[blendCats[bi].categoryName] = blendCats[bi].score || 0;
+        var browTension = Math.max(blend.browDownLeft || 0, blend.browDownRight || 0);
+        var jawTension = blend.jawForward || 0;
+        var browGeneral = ((blend.browDownLeft || 0) + (blend.browDownRight || 0)) * 0.5;
+        var faceCalmTarget = Math.max(0, Math.min(1, 1 - (browTension * 0.62 + jawTension * 0.25 + browGeneral * 0.13) * 1.8));
+        faceCalm += (faceCalmTarget - faceCalm) * 0.12;
+        var immersionTarget = Math.max(0, Math.min(1, gazeStability * 0.42 + blinkRelaxation * 0.30 + faceCalm * 0.28));
+        immersionIndex += (immersionTarget - immersionIndex) * 0.10;
+        if (immersionDisplay) immersionDisplay.textContent = Math.round(immersionIndex * 100) + '%';
         var centeredEnough = Math.abs(mean - 0.5) < 0.16;
         if (!blinkNow && stability >= 92 && centeredEnough) {
           if (!eyeStableSince) eyeStableSince = timestamp;
@@ -1363,7 +1407,9 @@
       lowFpsSince = now;
       recoverySince = 0;
     } else if (frameAvgMs > (1000 / 45)) {
-      recoverySince = 0;
+      // detectForVideo() может дать одиночную задержку rAF; чистое тело Canvas
+      // ниже 10 мс не должно обнулять уже идущий интервал восстановления.
+      if (frameRenderMs >= 10) recoverySince = 0;
       if (!lowFpsSince) lowFpsSince = now;
       if (now - lowFpsSince >= 2000 && qualityLevel < 3) {
         qualityLevel++;
@@ -1379,7 +1425,7 @@
           qualityLevel--;
           recoverySince = now;
         }
-      } else recoverySince = 0;
+      } else if (frameRenderMs >= 10) recoverySince = 0;
     }
     qualityScale = qualityScales[qualityLevel];
   }
@@ -1407,6 +1453,7 @@
     diagDelegate.textContent = eyeTrackingActive ? activeDelegate : '—';
     diagQuality.textContent = qualityNames[qualityLevel];
     diagAudio.textContent = audioCtx ? audioCtx.state : (htmlAudio ? (htmlAudio.paused ? 'paused' : 'running') : '—');
+    if (diagImmersion) diagImmersion.textContent = Math.round(immersionIndex * 100) + '%';
   }
 
   function render() {
@@ -1432,14 +1479,17 @@
       }
     }
 
-    var phase2to3 = smoothstep(240.0, 420.0, simTime);
-    var phaseReturn = smoothstep(780.0, 900.0, simTime);
+    // Сеанс рассчитан на 15 минут; последние 30 секунд — обязательная реориентация.
+    var phaseReturn = smoothstep(870.0, 900.0, simTime);
+    var phase2to3 = smoothstep(0.42, 0.72, immersionIndex) * (1.0 - phaseReturn);
 
     var effectivePeriod = baseCorePeriod * (1.0 + 0.32 * phase2to3 * (1.0 - phaseReturn));
     var purkinjeDim = 1.0 - 0.32 * phase2to3 * (1.0 - phaseReturn);
     var effectiveFlowSpeed = bgSpeed * (1.0 - 0.25 * phase2to3 * (1.0 - phaseReturn));
     var gazeAdaptationFactor = (eyeTrackingActive && eyeAdaptationEnabled) ? lerp(0.97, 1.03, eyeAdaptationSmoothed) : 1.0;
-    var adaptedFlowSpeed = effectiveFlowSpeed * gazeAdaptationFactor;
+    var immersionSlow = 1.0 - 0.34 * immersionIndex;
+    var adaptedFlowSpeed = effectiveFlowSpeed * gazeAdaptationFactor * immersionSlow;
+    effectivePeriod *= (1.0 + 0.18 * immersionIndex);
 
     // Сглаживание цветовых управляющих сигналов выполняется в render, не в цикле камеры.
     var colorTracking = eyeTrackingActive && eyeAdaptationEnabled;
@@ -1451,10 +1501,10 @@
     var gazeColorStrength = colorTracking ? (0.08 + 0.22 * eyeAdaptationSmoothed) : 0;
 
     if (!hud.classList.contains('hidden')) {
-      var pName = 'I · Фиксация';
-      if (simTime >= 780) pName = 'IV · Возвращение';
-      else if (simTime >= 360) pName = 'III · Глубина';
-      else if (simTime >= 120) pName = 'II · Углубление';
+      var pName = 'I · Подстройка';
+      if (phaseReturn > 0.08 || simTime >= 870) pName = 'IV · Мягкий выход';
+      else if (immersionIndex >= 0.55) pName = 'III · Непрозрачный транс';
+      else if (immersionIndex >= 0.28) pName = 'II · Фиксация';
       phaseStatus.textContent = 'Транс: ' + pName + ' (' + formatTime(simTime) + ')';
     }
 
@@ -1462,6 +1512,12 @@
     // Кольца, частицы, глубинный свет и ядро используют одни координаты.
     var fixationX = width * 0.5;
     var fixationY = height * 0.45;
+    var gazeLead = eyeTrackingActive ? (eyeGazePositionSmoothed - 0.5) * width * 0.10 : 0;
+    var focusX = width * 0.5 + gazeLead;
+    var focusY = height * 0.45;
+    var focusEase = Math.min(1, dt * (0.7 + immersionIndex * 0.9));
+    fixationX += (focusX - fixationX) * focusEase;
+    fixationY += (focusY - fixationY) * focusEase;
     var cx = fixationX;
     var cy = fixationY;
     var minDim = Math.min(width, height);
@@ -1474,6 +1530,9 @@
       var audioNow = audioCtx.currentTime;
       filterNode.frequency.setTargetAtTime((650.0 + breathWave * 450.0) * ((eyeTrackingActive && eyeAdaptationEnabled) ? lerp(0.99, 1.01, eyeAdaptationSmoothed) : 1.0), audioNow, 0.8);
       breathGain.gain.setTargetAtTime(0.76 + breathWave * 0.24, audioNow, 0.9);
+      var beatGap = 10.0 - 5.5 * immersionIndex;
+      if (osc2) osc2.frequency.setTargetAtTime(108.0 + beatGap, audioNow, 1.8);
+      if (noiseGain) noiseGain.gain.setTargetAtTime(0.025 + 0.018 * (1 - immersionIndex), audioNow, 1.6);
     }
     // HTMLAudio fallback: keep the soundtrack running for the whole active session
     // and gently modulate its level with the same breath envelope.
@@ -1485,7 +1544,7 @@
     // Скрытая глубина включается только после длительной устойчивой центральной фиксации.
     // Камера оценивает стабильность прокси взгляда, а не само периферическое зрение.
     var heldFor = (eyeTrackingActive && eyeStableSince) ? (performance.now() - eyeStableSince) / 1000 : 0;
-    var tunnelTarget = heldFor > 3 ? Math.min(1, (heldFor - 3) / 32) : 0;
+    var tunnelTarget = eyeTrackingActive ? Math.max(immersionIndex * 0.88, heldFor > 3 ? Math.min(1, (heldFor - 3) / 32) : 0) : 0;
     var tunnelEase = tunnelTarget > tunnelStrength ? 0.22 : 0.10;
     tunnelStrength += (tunnelTarget - tunnelStrength) * Math.min(1, dt * tunnelEase);
 
@@ -1529,6 +1588,26 @@
       gradientCache.depth = { key: depthKey, canvas: depthCanvas }; depthSprite = depthCanvas;
     }
     if (qualityLevel < 3) ctx.drawImage(depthSprite, 0, 0, width, height);
+
+    // Непрерывная перспектива тоннеля: все кадры используют готовый hazeSprite.
+    // Фаза z циклически проходит от дальней точки к краю; никаких градиентов в кадре.
+    if (tunnelStrength > 0.015) {
+      var tunnelTime = simTime * (0.10 + adaptedFlowSpeed * 0.075);
+      var ringCount = qualityLevel >= 2 ? 5 : 9;
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      for (var tz = 0; tz < ringCount; tz++) {
+        var zPhase = ((tunnelTime + tz / ringCount) % 1 + 1) % 1;
+        var perspective = Math.pow(zPhase, 1.72);
+        var ringScale = 0.018 + perspective * 1.42;
+        var ringW = minDim * ringScale * 1.52;
+        var ringH = minDim * ringScale * 1.12;
+        var ringAlpha = tunnelStrength * (0.035 + 0.11 * immersionIndex) * (1 - zPhase * 0.42);
+        ctx.globalAlpha = ringAlpha;
+        ctx.drawImage(lensSprite, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
+      }
+      ctx.restore();
+    }
 
     // Скрытая периферическая линза. Это не нарисованное кольцо: широкая,
     // неравномерная дымчатая зона создаёт намёк на вогнутую оболочку только
@@ -1628,6 +1707,23 @@
       ctx.fill();
     }
 
+    // Обволакивающий туман и периферийное растворение деталей при глубоком погружении.
+    if (immersionIndex > 0.02 && qualityLevel < 3) {
+      var veilAlpha = 0.025 + immersionIndex * 0.19;
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = veilAlpha;
+      var veilSize = minDim * (1.15 + immersionIndex * 0.42);
+      ctx.drawImage(hazeSprite, cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
+      ctx.restore();
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.08 + immersionIndex * 0.28;
+      var vignetteSize = maxDim * 1.65;
+      ctx.drawImage(lensSprite, cx - vignetteSize / 2, cy - vignetteSize / 2, vignetteSize, vignetteSize);
+      ctx.restore();
+    }
+
     var haloR = minDim * 0.17;
     var haloAlpha = (0.15 + 0.018 * breathWave) * purkinjeDim;
 
@@ -1685,12 +1781,15 @@
       ctx.restore();
     }
 
-    if (userIntention.length > 0) {
+    if (userIntention.length > 0 && immersionIndex >= 0.55 && phaseReturn < 0.15) {
       var immediateFade = Math.min(1.0, (simTime - intentionSetTime) / 2.5);
       var depthBoost = 0.75 + 0.25 * smoothstep(60.0, 240.0, simTime);
-      var finalTextOpacity = jndContrast <= 0 ? 0 : immediateFade * jndContrast * depthBoost * purkinjeDim;
+      var breathPosition = (simTime % effectivePeriod) / effectivePeriod;
+      var exhaleGate = smoothstep(0.42, 0.72, breathPosition) * (1 - smoothstep(0.92, 1.0, breathPosition));
+      var fixationGate = smoothstep(0.48, 0.62, immersionIndex);
+      var finalTextOpacity = jndContrast <= 0 ? 0 : immediateFade * jndContrast * depthBoost * purkinjeDim * exhaleGate * fixationGate;
       paraLayer.style.opacity = finalTextOpacity.toFixed(4);
-      paraLayer.style.visibility = jndContrast <= 0 ? 'hidden' : 'visible';
+      paraLayer.style.visibility = finalTextOpacity > 0.005 ? 'visible' : 'hidden';
     } else {
       paraLayer.style.opacity = '0';
       paraLayer.style.visibility = 'hidden';
@@ -1831,13 +1930,14 @@
         }
       }
       if (audioEnabled && audioCtx && masterGain) {
-        var resumePromiseFromPause = audioCtx.resume();
+        if (audioSuspendTimer) { clearTimeout(audioSuspendTimer); audioSuspendTimer = 0; }
+        var resumePromiseFromPause = (audioCtx.state === 'suspended') ? audioCtx.resume() : Promise.resolve();
         resumePromiseFromPause.then(function() {
           if (!isPaused && audioEnabled && audioCtx && masterGain && audioCtx.state === 'running') {
             var resumeNow = audioCtx.currentTime;
             masterGain.gain.cancelScheduledValues(resumeNow);
-            masterGain.gain.setValueAtTime(0.0001, resumeNow);
-            masterGain.gain.linearRampToValueAtTime(soundLevel, resumeNow + 0.65);
+            masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), resumeNow);
+            masterGain.gain.linearRampToValueAtTime(soundLevel, resumeNow + 0.85);
           }
         }).catch(function() {});
       }
