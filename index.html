@@ -339,6 +339,12 @@
   var eyeIrisSizeTarget = 0.28;
   var eyeIrisSizeSmoothed = 0.28;
   var eyeStableSince = 0;
+  // Brief blinks must not reset a sustained fixation; only a sustained loss of gaze does.
+  var eyeStableLastSeenAt = 0;
+  // MediaPipe FaceLandmarker exposes iris landmarks, not a calibrated pupil diameter.
+  // This is a relative iris-size proxy and is deliberately treated as a subtle motion cue.
+  var irisProxyBaseline = null;
+  var irisProxyDeltaSmoothed = 0;
   var tunnelStrength = 0;
   // BioStateTracker / SessionDirector: inference stays in the existing MediaPipe
   // callback; render() only consumes smoothed, low-cost state.
@@ -1427,12 +1433,16 @@
             immersionIndex += (immersionTarget - immersionIndex) * 0.10;
             if (immersionDisplay) immersionDisplay.textContent = Math.round(immersionIndex * 100) + '%';
             var centeredEnough = Math.abs(mean - 0.5) < 0.16;
-            if (!blinkNow && stability >= 92 && centeredEnough) {
+            // Fixation is a sustained state, not a blink event. A normal blink (or one
+            // noisy inference sample) does not restart the tunnel's acceleration ramp.
+            if (stability >= 90 && centeredEnough) {
               if (!eyeStableSince) eyeStableSince = timestamp;
-            } else {
+              eyeStableLastSeenAt = timestamp;
+              if (irisProxyBaseline === null) irisProxyBaseline = irisDiameterProxy;
+            } else if (eyeStableLastSeenAt && timestamp - eyeStableLastSeenAt > 900) {
               eyeStableSince = 0;
             }
-            setEyeStatus(blinkNow ? 'Моргание · анализ продолжается' : 'Отслеживание фиксации · периферическое зрение не измеряется');
+            setEyeStatus(blinkNow ? 'Моргание · фиксация сохраняется' : 'Отслеживание фиксации · периферическое зрение не измеряется');
             eyeAdaptation = stability / 100;
             eyeAdaptationSmoothed += (eyeAdaptation - eyeAdaptationSmoothed) * 0.08;
           }
@@ -1717,7 +1727,12 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var purkinjeDim = 1.0;
     // Однонаправленная скорость туннеля определяется биометрией глаз и мимики.
     var biometricFlow = 0.18 + 0.82 * immersionIndex + 0.16 * gazeStability + 0.12 * faceCalm;
-    var adaptedFlowSpeed = Math.max(0.045, Math.min(1.35, biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase)));
+    // Subtle relative iris-landmark modulation. This is NOT a direct pupil measurement;
+    // the true pupil response requires image-based pupil segmentation and calibration.
+    var irisRelativeChange = (eyeTrackingActive && irisProxyBaseline && irisProxyBaseline > 0)
+      ? Math.max(-0.15, Math.min(0.15, eyeIrisSizeSmoothed / irisProxyBaseline - 1)) : 0;
+    var irisMotionFactor = 1 + irisRelativeChange * 0.75;
+    var adaptedFlowSpeed = Math.max(0.045, Math.min(1.35, biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase) * irisMotionFactor));
 
     // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
     var colorTracking = eyeTrackingActive;
@@ -1772,9 +1787,14 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
     // Скрытая глубина включается только после длительной устойчивой центральной фиксации.
     // Камера оценивает стабильность прокси взгляда, а не само периферическое зрение.
-    var heldFor = (eyeTrackingActive && eyeStableSince) ? (performance.now() - eyeStableSince) / 1000 : 0;
-    var tunnelTarget = eyeTrackingActive ? Math.max(immersionIndex * 0.88, heldFor > 3 ? Math.min(1, (heldFor - 3) / 32) : 0) : 0;
-    var tunnelTau = tunnelTarget > tunnelStrength ? 0.72 : 1.35;
+    var fixationFresh = eyeStableLastSeenAt > 0 && (perfNow - eyeStableLastSeenAt) < 900;
+    var heldFor = (eyeTrackingActive && eyeStableSince && fixationFresh) ? Math.max(0, (perfNow - eyeStableSince) / 1000) : 0;
+    // Start immediately on stable fixation, then ease in over 8 seconds. Brief blinks
+    // do not interrupt it; only a sustained gaze loss lets the tunnel ease back out.
+    var fixationRamp = heldFor > 0 ? smoothstep(0, 8, heldFor) : 0;
+    var tunnelTarget = eyeTrackingActive && fixationFresh
+      ? Math.max(immersionIndex * 0.72, fixationRamp) : 0;
+    var tunnelTau = tunnelTarget > tunnelStrength ? 1.10 : 1.80;
     tunnelStrength += (tunnelTarget - tunnelStrength) * (1 - Math.exp(-dt / tunnelTau));
 
     // До фиксации сцена почти плоская и тёмная: никаких готовых очертаний туннеля.
