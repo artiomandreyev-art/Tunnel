@@ -332,16 +332,6 @@
   </div>
 </div>
 
-<button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
-<div id="pa-diagnostics" hidden aria-live="off">
-  <div class="diag-row"><span>FPS</span><b id="pa-diag-fps">—</b></div>
-  <div class="diag-row"><span>Frame ms</span><b id="pa-diag-frame">—</b></div>
-  <div class="diag-row"><span>Detect ms</span><b id="pa-diag-detect">—</b></div>
-  <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
-  <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
-  <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
-</div>
-
 <script>
 (function() {
   var canvas = document.getElementById('abyss-canvas');
@@ -354,6 +344,7 @@
   var diagPanel = document.getElementById('pa-diagnostics');
   var diagFps = document.getElementById('pa-diag-fps');
   var diagFrame = document.getElementById('pa-diag-frame');
+  var diagDelta = document.getElementById('pa-diag-delta');
   var diagDetect = document.getElementById('pa-diag-detect');
   var diagDelegate = document.getElementById('pa-diag-delegate');
   var diagQuality = document.getElementById('pa-diag-quality');
@@ -451,6 +442,8 @@
   var recoverySince = 0;
   var lastQualityUpdate = 0;
   var frameRenderMs = 0;
+  var renderMsEma = null;
+  var frameDeltaMsEma = null;
   var lastFrameStart = 0;
   var gradientCache = { bg: null, depth: null, halo: null, core: null };
   var audioSuspendTimer = 0;
@@ -1337,13 +1330,22 @@
     scheduleEyeInference();
   }
 
-  function updateDynamicQuality(now, frameMs) {
-    frameSamples.push({ t: now, ms: frameMs });
-    while (frameSamples.length && now - frameSamples[0].t > 1800) frameSamples.shift();
-    var sum = 0;
-    for (var qi = 0; qi < frameSamples.length; qi++) sum += frameSamples[qi].ms;
-    frameAvgMs = frameSamples.length ? sum / frameSamples.length : frameMs;
-    slowFrameStreak = frameMs > 33 ? slowFrameStreak + 1 : 0;
+  function updateDynamicQuality(now, frameDeltaMs) {
+    // DQS оценивает полный интервал между rAF, включая блокировки main thread.
+    frameSamples.push({ t: now, ms: frameDeltaMs });
+    while (frameSamples.length && now - frameSamples[0].t > 3000) frameSamples.shift();
+    var sum = 0, sorted = [];
+    for (var qi = 0; qi < frameSamples.length; qi++) {
+      sum += frameSamples[qi].ms;
+      sorted.push(frameSamples[qi].ms);
+    }
+    frameAvgMs = frameSamples.length ? sum / frameSamples.length : frameDeltaMs;
+    sorted.sort(function(a, b) { return a - b; });
+    var p90Index = Math.max(0, Math.ceil(sorted.length * 0.90) - 1);
+    var frameP90Ms = sorted.length ? sorted[p90Index] : frameDeltaMs;
+
+    // Любой нормальный кадр строго сбрасывает серию последовательных лагов.
+    slowFrameStreak = frameDeltaMs > 33 ? slowFrameStreak + 1 : 0;
     if (slowFrameStreak >= 3 && qualityLevel < 3) {
       qualityLevel++;
       slowFrameStreak = 0;
@@ -1358,7 +1360,9 @@
       }
     } else {
       lowFpsSince = 0;
-      if (frameAvgMs < (1000 / 55) && qualityLevel > 0) {
+      // Восстановление не сбрасывается из-за одиночного редкого спайка;
+      // p90 за 3 с всё ещё реагирует на устойчивые задержки.
+      if (frameP90Ms < (1000 / 55) && qualityLevel > 0) {
         if (!recoverySince) recoverySince = now;
         if (now - recoverySince >= 4000) {
           qualityLevel--;
@@ -1386,7 +1390,8 @@
   function renderHudDiagnostics(fps, frameMs) {
     if (!diagPanel || diagPanel.hidden) return;
     diagFps.textContent = fps.toFixed(0);
-    diagFrame.textContent = frameMs.toFixed(1);
+    diagFrame.textContent = renderMsEma === null ? '—' : renderMsEma.toFixed(1);
+    if (diagDelta) diagDelta.textContent = frameDeltaMsEma === null ? '—' : frameDeltaMsEma.toFixed(1);
     diagDetect.textContent = eyeTrackingActive ? lastDetectMs.toFixed(1) : '—';
     diagDelegate.textContent = eyeTrackingActive ? activeDelegate : '—';
     diagQuality.textContent = qualityNames[qualityLevel];
@@ -1398,7 +1403,8 @@
     var now = perfNow;
     var dt = Math.min(Math.max(0, (now - lastTime) / 1000), 0.1);
     lastTime = now;
-    var frameMs = dt * 1000;
+    var frameMs = dt * 1000; // полный интервал между вызовами requestAnimationFrame
+    frameDeltaMsEma = frameDeltaMsEma === null ? frameMs : frameDeltaMsEma + 0.15 * (frameMs - frameDeltaMsEma);
     updateDynamicQuality(perfNow, frameMs);
     var frameStart = performance.now();
 
@@ -1679,8 +1685,9 @@
       paraLayer.style.visibility = 'hidden';
     }
 
-    frameRenderMs = performance.now() - frameStart;
-    renderHudDiagnostics(frameMs > 0 ? 1000 / Math.max(0.1, frameMs) : 0, frameRenderMs);
+    frameRenderMs = performance.now() - frameStart; // только синхронное тело render()
+    renderMsEma = renderMsEma === null ? frameRenderMs : renderMsEma + 0.20 * (frameRenderMs - renderMsEma);
+    renderHudDiagnostics(frameMs > 0 ? 1000 / Math.max(0.1, frameMs) : 0, renderMsEma);
     if (!isPaused && !document.hidden) rafId = window.requestAnimationFrame(render);
   }
 
@@ -1984,5 +1991,17 @@
   scheduleHudHide();
 })();
 </script>
+
+<button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
+<div id="pa-diagnostics" hidden aria-live="off">
+  <div class="diag-row"><span>FPS</span><b id="pa-diag-fps">—</b></div>
+  <div class="diag-row"><span>Render ms</span><b id="pa-diag-frame">—</b></div>
+  <div class="diag-row"><span>Frame delta ms</span><b id="pa-diag-delta">—</b></div>
+  <div class="diag-row"><span>Detect ms</span><b id="pa-diag-detect">—</b></div>
+  <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
+  <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
+  <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
+</div>
+
 </body>
 </html>
