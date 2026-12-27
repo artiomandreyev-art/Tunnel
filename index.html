@@ -48,7 +48,11 @@
     font-weight: 400;
     line-height: 1.35;
     letter-spacing: 0.03em;
-    color: #B9C9DF; text-shadow: 0 0 18px rgba(141,201,232,.24);
+    color: #93A8C7;
+    text-shadow:
+      0 0 12px rgba(120,158,210,0.16),
+      0 0 26px rgba(85,116,176,0.10);
+    filter: blur(0.25px);
     pointer-events: none;
     opacity: 0;
     z-index: 5;
@@ -306,7 +310,7 @@
   var isPaused = false;
   var bgSpeed = 1.0;
   var particleCount = 46;
-  var jndContrast = 0.68;
+  var jndContrast = 0.20;
   var autoWordsEnabled = false, autoWordIndex = 0, autoWordElapsed = 0, manualIntention = '';
   var autoWordList = ['Спокойствие','Тишина','Равновесие','Расслабление','Внимание','Ясность','Осознанность','Сосредоточенность','Уверенность','Смелость','Решительность','Сила','Свобода','Развитие','Целостность','Гармония'];
   var customFontSize = 18;
@@ -346,6 +350,7 @@
     keepAwakeActive = true;
     if ('wakeLock' in navigator && navigator.wakeLock) {
       navigator.wakeLock.request('screen').then(function(lock) {
+        if (!keepAwakeActive) { try { lock.release(); } catch(e) {} return; }
         wakeLockObj = lock;
       }).catch(function() {});
     }
@@ -746,7 +751,7 @@
         updateIntentionText(savedInt, true);
       }
       bgSpeed = 1.0;
-      jndContrast = 0.68;
+      jndContrast = 0.20;
       soundLevel = 0.75;
       customFontSize = Math.round(Math.max(17, Math.min(22, width * 0.048)));
       paraLayer.style.fontSize = customFontSize + 'px';
@@ -1582,12 +1587,14 @@
     if (userIntention.length > 0) {
       var textAge = Math.max(0, simTime - intentionSetTime);
       var textCycleAge = textAge % 8.5;
-      var textFadeIn = smoothstep(0.0, 2.5, textCycleAge);
-      var textFadeOut = 1.0 - smoothstep(6.0, 8.5, textCycleAge);
+      var textFadeIn = smoothstep(0.0, 3.25, textCycleAge);
+      var textFadeOut = 1.0 - smoothstep(5.25, 8.5, textCycleAge);
       var biometricGate = smoothstep(0.46, 0.50, immersionIndex);
       var blinkSoftening = 1.0 - 0.16 * blinkPulse;
+      var immersionSoftening =
+        1.0 - 0.30 * smoothstep(0.50, 0.90, immersionIndex);
       var finalTextOpacity = jndContrast <= 0 ? 0 :
-        textFadeIn * textFadeOut * biometricGate * jndContrast * blinkSoftening;
+        textFadeIn * textFadeOut * biometricGate * jndContrast * blinkSoftening * immersionSoftening;
       var textEase = 1.0 - Math.exp(-Math.max(0.001, dt) / 0.22);
       textOpacitySmoothed += (finalTextOpacity - textOpacitySmoothed) * textEase;
       paraLayer.style.opacity = textOpacitySmoothed.toFixed(4);
