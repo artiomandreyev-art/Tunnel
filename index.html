@@ -224,7 +224,7 @@
 <button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
 <div id="pa-diagnostics" hidden aria-live="off">
   <div class="diag-row"><span>FPS EMA</span><b id="pa-diag-fps">—</b></div>
-  <div class="diag-row"><span>Render EMA</span><b id="pa-diag-frame">—</b></div>
+  <div class="diag-row"><span>Canvas EMA</span><b id="pa-diag-frame">—</b></div>
   <div class="diag-row"><span>Frame delta ms</span><b id="pa-diag-delta">—</b></div>
   <div class="diag-row"><span>Detect Duration</span><b id="pa-diag-detect">—</b></div>
   <div class="diag-row"><span>Detect Start → End</span><b id="pa-diag-detect-range">—</b></div>
@@ -292,6 +292,13 @@
   var eyeCameraStream = null;
   var eyeVideo = null;
   var faceLandmarker = null;
+  // Off-main-thread inference keeps the visual rAF loop independent from MediaPipe.
+  var visionWorker = null;
+  var visionWorkerReady = false;
+  var visionWorkerInitPromise = null;
+  var visionWorkerFrameSeq = 0;
+  var visionWorkerPending = Object.create(null);
+  var visionWorkerBlobUrl = null;
   var eyeTrackingActive = false;
   var eyeModelLoading = false;
   var cameraSessionToken = 0;
@@ -1017,6 +1024,77 @@
     else { btnCamera.textContent = 'Камера: Выкл'; }
   }
 
+  function createVisionWorker(visionModuleUrl, wasmRoot, modelUrl) {
+    if (typeof Worker === 'undefined' || typeof createImageBitmap !== 'function') {
+      return Promise.reject(new Error('Worker/ImageBitmap недоступны'));
+    }
+    var workerSource = `
+      var landmarker = null;
+      self.onmessage = async function(event) {
+        var msg = event.data || {};
+        if (msg.type === 'init') {
+          try {
+            var vision = await import(msg.visionModuleUrl);
+            var fileset = await vision.FilesetResolver.forVisionTasks(msg.wasmRoot);
+            var opts = { baseOptions: { modelAssetPath: msg.modelUrl, delegate: 'GPU' }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: false };
+            var delegate = 'GPU';
+            try { landmarker = await vision.FaceLandmarker.createFromOptions(fileset, opts); }
+            catch (gpuError) { opts.baseOptions.delegate = 'CPU'; landmarker = await vision.FaceLandmarker.createFromOptions(fileset, opts); delegate = 'CPU'; }
+            self.postMessage({ type: 'ready', delegate: delegate });
+          } catch (error) { self.postMessage({ type: 'init-error', error: error && error.message ? error.message : String(error) }); }
+          return;
+        }
+        if (msg.type === 'frame' && landmarker) {
+          var bitmap = msg.bitmap;
+          try {
+            var result = landmarker.detectForVideo(bitmap, msg.timestamp);
+            self.postMessage({ type: 'frame-result', id: msg.id, result: result });
+          } catch (error) {
+            self.postMessage({ type: 'frame-error', id: msg.id, error: error && error.message ? error.message : String(error) });
+          } finally { if (bitmap && bitmap.close) bitmap.close(); }
+        }
+        if (msg.type === 'close') { try { if (landmarker) landmarker.close(); } catch(e) {} landmarker = null; }
+      };
+    `;
+    var blob = new Blob([workerSource], {type:'text/javascript'});
+    visionWorkerBlobUrl = URL.createObjectURL(blob);
+    visionWorker = new Worker(visionWorkerBlobUrl);
+    visionWorkerReady = false;
+    visionWorkerInitPromise = new Promise(function(resolve, reject) {
+      var settled = false;
+      var timeout = setTimeout(function() { if (!settled) { settled = true; reject(new Error('Тайм-аут запуска Worker')); } }, 20000);
+      visionWorker.onmessage = function(event) {
+        var data = event.data || {};
+        if (data.type === 'ready' && !settled) { settled = true; clearTimeout(timeout); visionWorkerReady = true; activeDelegate = data.delegate || 'GPU'; resolve(data.delegate || 'GPU'); return; }
+        if (data.type === 'init-error' && !settled) { settled = true; clearTimeout(timeout); reject(new Error(data.error || 'Worker init error')); return; }
+        if (data.type === 'frame-result' || data.type === 'frame-error') {
+          var pending = visionWorkerPending[data.id];
+          if (pending) { delete visionWorkerPending[data.id]; data.type === 'frame-result' ? pending.resolve(data.result) : pending.reject(new Error(data.error || 'Worker inference error')); }
+        }
+      };
+      visionWorker.onerror = function(error) {
+        var workerError = error instanceof Error ? error : new Error('Worker error');
+        if (!settled) { settled = true; clearTimeout(timeout); reject(workerError); }
+        Object.keys(visionWorkerPending).forEach(function(key) { visionWorkerPending[key].reject(workerError); delete visionWorkerPending[key]; });
+      };
+      visionWorker.postMessage({ type:'init', visionModuleUrl:visionModuleUrl, wasmRoot:wasmRoot, modelUrl:modelUrl });
+    });
+    return visionWorkerInitPromise;
+  }
+
+  async function detectEyeFrame(video, timestamp) {
+    if (visionWorkerReady && visionWorker) {
+      var bitmap = await createImageBitmap(video);
+      var id = ++visionWorkerFrameSeq;
+      var resultPromise = new Promise(function(resolve, reject) { visionWorkerPending[id] = {resolve:resolve, reject:reject}; });
+      try { visionWorker.postMessage({type:'frame', id:id, timestamp:timestamp, bitmap:bitmap}, [bitmap]); }
+      catch (error) { delete visionWorkerPending[id]; if (bitmap && bitmap.close) bitmap.close(); throw error; }
+      return await resultPromise;
+    }
+    if (faceLandmarker) return faceLandmarker.detectForVideo(video, timestamp);
+    throw new Error('Модуль анализа глаз не готов');
+  }
+
   async function stopEyeTracking() {
     var stopToken = ++cameraSessionToken;
     isCameraDesired = false;
@@ -1032,6 +1110,10 @@
     if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} eyeVideo = null; }
     var oldLandmarker = faceLandmarker;
     faceLandmarker = null;
+    if (visionWorker) { try { visionWorker.postMessage({type:'close'}); visionWorker.terminate(); } catch(e) {} visionWorker = null; }
+    visionWorkerReady = false;
+    Object.keys(visionWorkerPending).forEach(function(key) { visionWorkerPending[key].reject(new Error('Отслеживание остановлено')); delete visionWorkerPending[key]; });
+    if (visionWorkerBlobUrl) { try { URL.revokeObjectURL(visionWorkerBlobUrl); } catch(e) {} visionWorkerBlobUrl = null; }
     if (oldLandmarker && typeof oldLandmarker.close === 'function') {
       try { await oldLandmarker.close(); } catch (closeError) { console.warn('MediaPipe close:', closeError); }
     }
@@ -1102,17 +1184,34 @@
         outputFaceBlendshapes: true,
         outputFacialTransformationMatrixes: false
       };
+      // Prefer a dedicated Worker: MediaPipe inference must not block canvas animation.
+      // Some iOS/Safari builds disallow module Workers from blob URLs; retain the
+      // original in-thread GPU/CPU path as a compatibility fallback.
+      var workerStarted = false;
       try {
-        pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
-        activeDelegate = 'GPU';
-        updateBioDiagnostics();
-      } catch (gpuError) {
-        if (currentToken !== cameraSessionToken || !isCameraDesired) throw gpuError;
-        modelOptions.baseOptions.delegate = 'CPU';
-        pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
-        activeDelegate = 'CPU';
-        updateBioDiagnostics();
+        await createVisionWorker(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm',
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
+          'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
+        );
+        workerStarted = true;
+        activeDelegate = activeDelegate + ' · WORKER';
+      } catch (workerError) {
+        console.warn('PORTA ABYSSI Worker fallback:', workerError);
+        if (visionWorker) { try { visionWorker.terminate(); } catch(e) {} visionWorker = null; }
+        visionWorkerReady = false;
+        if (visionWorkerBlobUrl) { try { URL.revokeObjectURL(visionWorkerBlobUrl); } catch(e) {} visionWorkerBlobUrl = null; }
+        try {
+          pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
+          activeDelegate = 'GPU · MAIN';
+        } catch (gpuError) {
+          if (currentToken !== cameraSessionToken || !isCameraDesired) throw gpuError;
+          modelOptions.baseOptions.delegate = 'CPU';
+          pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
+          activeDelegate = 'CPU · MAIN';
+        }
       }
+      updateBioDiagnostics();
       if (currentToken !== cameraSessionToken || !isCameraDesired) {
         if (pendingLandmarker && typeof pendingLandmarker.close === 'function') {
           try { await pendingLandmarker.close(); } catch (e) {}
@@ -1171,7 +1270,7 @@
   function scheduleEyeInference() {
     if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
     if (isInferencing || isPaused || !eyeTrackingActive) return;
-    var delay = Math.max(110, Math.round(lastDetectMs * 1.1));
+    var delay = Math.max(90, Math.min(220, Math.round((lastDetectMs || 70) * 1.15))); 
     eyeInferenceTimer = setTimeout(function() {
       eyeInferenceTimer = 0;
       if (isInferencing || isPaused || !eyeTrackingActive) return;
@@ -1179,7 +1278,7 @@
     }, delay);
   }
 
-  function processEyeFrame(callbackNow, frameMetadata) {
+  async function processEyeFrame(callbackNow, frameMetadata) {
     if (frameMetadata && isFinite(frameMetadata.presentedFrames)) {
       var presented = Number(frameMetadata.presentedFrames);
       if (lastPresentedFrameCount && presented > lastPresentedFrameCount + 1) {
@@ -1187,7 +1286,7 @@
       }
       lastPresentedFrameCount = presented;
     }
-    if (!eyeTrackingActive || isPaused || document.hidden || !faceLandmarker || !eyeVideo || eyeVideo.readyState < 2) {
+    if (!eyeTrackingActive || isPaused || document.hidden || (!faceLandmarker && !visionWorkerReady) || !eyeVideo || eyeVideo.readyState < 2) {
       scheduleEyeInference();
       return;
     }
@@ -1216,10 +1315,10 @@
     var result = null;
     var detectStart = performance.now();
     try {
-      // MediaPipe remains synchronous on the main thread for iOS WebView compatibility.
+      // Worker inference is asynchronous; fallback may still run synchronously on older Safari.
       detectStart = performance.now();
       lastDetectStartedAt = detectStart;
-      result = faceLandmarker.detectForVideo(eyeVideo, timestamp);
+      result = await detectEyeFrame(eyeVideo, timestamp);
       lastDetectEndedAt = performance.now();
       lastDetectMs = lastDetectEndedAt - detectStart;
       inferenceSuccessCount++;
@@ -1350,10 +1449,12 @@
   }
 
   function updateDynamicQuality(now, renderDurationMs) {
-    // DQS samples only the synchronous render() body. MediaPipe detectForVideo()
-    // runs in its own timer callback and is never added to this measurement.
+    // Use end-to-end frame cadence as well as canvas cost. Inference is ideally
+    // isolated in a Worker; main-thread fallback cost is reflected by frame cadence.
     var cleanMs = Math.max(0, renderDurationMs || 0);
-    frameSamples.push({ t: now, ms: cleanMs });
+    var cadenceMs = frameDeltaMsEma || 0;
+    var budgetMs = Math.max(cleanMs, cadenceMs > 0 ? cadenceMs * 0.72 : cleanMs);
+    frameSamples.push({ t: now, ms: budgetMs });
     while (frameSamples.length && now - frameSamples[0].t > 3000) frameSamples.shift();
 
     var sum = 0;
@@ -1369,7 +1470,7 @@
 
     // 18 ms is the degradation threshold. A short streak is tolerated,
     // and level changes are rate-limited to avoid cascading into EMERGENCY.
-    if (cleanMs > 18) {
+    if (budgetMs > 18) {
       slowFrameStreak++;
       if (!lowFpsSince) lowFpsSince = now;
     } else {
@@ -1394,7 +1495,7 @@
         lowFpsSince = 0;
         slowFrameStreak = 0;
       }
-    } else if (cleanMs > 18 || frameP90Ms >= 15.5) {
+    } else if (budgetMs > 18 || frameP90Ms >= 15.5) {
       recoverySince = 0;
     }
 
@@ -1422,7 +1523,7 @@
     if (diagDelta) diagDelta.textContent = frameDeltaMsEma === null ? '—' : frameDeltaMsEma.toFixed(1);
     diagDetect.textContent = eyeTrackingActive ? lastDetectMs.toFixed(1) + ' ms' : '—';
     if (diagDetectRange) diagDetectRange.textContent = eyeTrackingActive && lastDetectEndedAt ? lastDetectStartedAt.toFixed(0) + ' → ' + lastDetectEndedAt.toFixed(0) + ' ms' : '—';
-    if (diagMainBlock) diagMainBlock.textContent = eyeTrackingActive ? lastDetectMs.toFixed(1) + ' ms detect' + (inferenceObserver ? ' · LT ' + inferenceLongTaskMs.toFixed(0) + ' ms' : ' · LT API n/a') : '—';
+    if (diagMainBlock) diagMainBlock.textContent = eyeTrackingActive ? (visionWorkerReady ? 'Worker · async' : lastDetectMs.toFixed(1) + ' ms MAIN detect') + (inferenceObserver ? ' · LT ' + inferenceLongTaskMs.toFixed(0) + ' ms' : ' · LT API n/a') : '—';
     if (diagInferenceInterval) diagInferenceInterval.textContent = eyeTrackingActive && inferenceIntervalMs ? inferenceIntervalMs.toFixed(1) + ' ms' : '—';
     if (diagInferenceCounts) diagInferenceCounts.textContent = inferenceSuccessCount + ' / ' + inferenceSkippedCount;
     if (diagLeftEye) diagLeftEye.textContent = leftEyeOpenDiag === null ? '—' : leftEyeOpenDiag.toFixed(3);
@@ -1587,7 +1688,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     lastFrameStart = perfNow;
     var now = perfNow;
     var rawDt = Math.max(0, (now - lastTime) / 1000);
-    var safeDt = Math.min(rawDt, 0.033);
+    // Clamp only extreme stalls; use elapsed time for refresh-rate-independent motion.
+    // Long background suspensions are intentionally not simulated as a huge jump.
+    var safeDt = Math.min(rawDt, 0.050);
     var dt = safeDt;
     lastTime = now;
     var frameMs = rawDt * 1000; // диагностический интервал; симуляция использует только safeDt
@@ -1619,9 +1722,10 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
     var colorTracking = eyeTrackingActive;
     var colorEase = 0.05;
-    eyeGazePositionSmoothed += (eyeGazePositionTarget - eyeGazePositionSmoothed) * colorEase;
-    eyeGazeYSmoothed += (eyeGazeYTarget - eyeGazeYSmoothed) * colorEase;
-    eyeIrisSizeSmoothed += (eyeIrisSizeTarget - eyeIrisSizeSmoothed) * colorEase;
+    var gazeEase = 1 - Math.exp(-safeDt / 0.16);
+    eyeGazePositionSmoothed += (eyeGazePositionTarget - eyeGazePositionSmoothed) * gazeEase;
+    eyeGazeYSmoothed += (eyeGazeYTarget - eyeGazeYSmoothed) * gazeEase;
+    eyeIrisSizeSmoothed += (eyeIrisSizeTarget - eyeIrisSizeSmoothed) * gazeEase;
     var gazeHue = 215 + (eyeGazePositionSmoothed - 0.5) * 140 + (eyeGazeYSmoothed - 0.5) * 70;
     gazeHue = (gazeHue % 360 + 360) % 360;
     var gazeColorStrength = colorTracking ? (0.12 + 0.22 * gazeStability) : 0;
@@ -1630,7 +1734,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var ringRelax = Math.max(0, Math.min(1, blinkRelaxation * (1 - blinkTension)));
     var velvetMix = immersionIndex > 0.7 ? smoothstep(0.7, 0.95, immersionIndex) * faceCalm : 0;
     tunnelSpeedTarget = adaptedFlowSpeed;
-    tunnelSpeed += (tunnelSpeedTarget - tunnelSpeed) * 0.05;
+    tunnelSpeed += (tunnelSpeedTarget - tunnelSpeed) * (1 - Math.exp(-safeDt / 0.32));
     currentTunnelSpeed = tunnelSpeed;
     if (!isPaused) {
       var previousTunnelTravel = tunnelTravel;
@@ -1643,8 +1747,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var targetVanishingX = width * (0.5 + (eyeGazePositionSmoothed - 0.5) * 0.16);
     var targetVanishingY = height * (0.45 + (eyeGazeYSmoothed - 0.5) * 0.12);
     if (!vanishingX) { vanishingX = targetVanishingX; vanishingY = targetVanishingY; }
-    vanishingX += (targetVanishingX - vanishingX) * 0.05;
-    vanishingY += (targetVanishingY - vanishingY) * 0.05;
+    var vanishingEase = 1 - Math.exp(-safeDt / 0.22);
+    vanishingX += (targetVanishingX - vanishingX) * vanishingEase;
+    vanishingY += (targetVanishingY - vanishingY) * vanishingEase;
 
     if (!hud.classList.contains('hidden')) {
       var pName = 'I · Подстройка';
@@ -1669,8 +1774,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // Камера оценивает стабильность прокси взгляда, а не само периферическое зрение.
     var heldFor = (eyeTrackingActive && eyeStableSince) ? (performance.now() - eyeStableSince) / 1000 : 0;
     var tunnelTarget = eyeTrackingActive ? Math.max(immersionIndex * 0.88, heldFor > 3 ? Math.min(1, (heldFor - 3) / 32) : 0) : 0;
-    var tunnelEase = tunnelTarget > tunnelStrength ? 0.22 : 0.10;
-    tunnelStrength += (tunnelTarget - tunnelStrength) * Math.min(1, dt * tunnelEase);
+    var tunnelTau = tunnelTarget > tunnelStrength ? 0.72 : 1.35;
+    tunnelStrength += (tunnelTarget - tunnelStrength) * (1 - Math.exp(-dt / tunnelTau));
 
     // До фиксации сцена почти плоская и тёмная: никаких готовых очертаний туннеля.
     // Центральная глубина проявляется только вместе с устойчивой фиксацией.
@@ -1886,7 +1991,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       colorChannelStatus.textContent = 'Ядро: ' + coreLabel + ' · Кольца: ' + ringLabel + ' · Моргание: ' + blinkLabel + ' · Туман: ' + fogLabel;
     }
 
-    frameRenderMs = performance.now() - canvasRenderStart; // только Canvas-сцена, без detectForVideo() и DOM
+    frameRenderMs = performance.now() - canvasRenderStart; // canvas cost; cadence is tracked separately
     if (userIntention.length > 0) {
       var textAge = Math.max(0, simTime - intentionSetTime);
       var textCycleAge = textAge % 8.5;
