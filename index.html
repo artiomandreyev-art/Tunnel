@@ -1203,19 +1203,12 @@
         workerStarted = true;
         activeDelegate = activeDelegate + ' · WORKER';
       } catch (workerError) {
-        console.warn('PORTA ABYSSI Worker fallback:', workerError);
+        console.warn('PORTA ABYSSI Worker unavailable; main-thread inference is disabled:', workerError);
         if (visionWorker) { try { visionWorker.terminate(); } catch(e) {} visionWorker = null; }
         visionWorkerReady = false;
         if (visionWorkerBlobUrl) { try { URL.revokeObjectURL(visionWorkerBlobUrl); } catch(e) {} visionWorkerBlobUrl = null; }
-        try {
-          pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
-          activeDelegate = 'GPU · MAIN';
-        } catch (gpuError) {
-          if (currentToken !== cameraSessionToken || !isCameraDesired) throw gpuError;
-          modelOptions.baseOptions.delegate = 'CPU';
-          pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
-          activeDelegate = 'CPU · MAIN';
-        }
+        throw new Error('MediaPipe Worker недоступен: инференс на главном потоке отключён. ' +
+          (workerError && workerError.message ? workerError.message : String(workerError)));
       }
       updateBioDiagnostics();
       if (currentToken !== cameraSessionToken || !isCameraDesired) {
@@ -1726,7 +1719,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // Ядро не пульсирует: глубина и яркость его свечения не зависят от временных циклов.
     var purkinjeDim = 1.0;
     // Однонаправленная скорость туннеля определяется биометрией глаз и мимики.
-    var biometricFlow = 0.18 + 0.82 * immersionIndex + 0.16 * gazeStability + 0.12 * faceCalm;
+    var biometricFlow = 0.18 + 0.82 * immersionIndex + 0.16 * gazeStability + 0.12 * faceCalm +
+      0.72 * tunnelStrength;
     // Subtle relative iris-landmark modulation. This is NOT a direct pupil measurement;
     // the true pupil response requires image-based pupil segmentation and calibration.
     var irisRelativeChange = (eyeTrackingActive && irisProxyBaseline && irisProxyBaseline > 0)
@@ -1833,8 +1827,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // Optical-flow tunnel: cached lensSprite gates travel from the vanishing
     // point toward the screen edge. No gradients or offscreen allocations per frame.
     if (tunnelStrength > 0.015) {
-      var tunnelFlowRate = 0.08 + tunnelSpeed * 0.22;
-      var baseZ = ((simTime * tunnelFlowRate) % 1 + 1) % 1;
+      var baseZ = tunnelTravel;
       var ringCount = qualityLevel === 3 ? 5 : 10;
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
@@ -1896,9 +1889,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       ctx.restore();
     }
 
-    var depthLevel = Math.max(0, Math.min(1, (bgSpeed - 0.4) / 2.1));
-
-    var desiredCount = Math.max(24, Math.round(Math.min(150, 46 + depthLevel * 150) * qualityScale));
+    var depthLevel = Math.max(0, Math.min(1, tunnelStrength * 0.62 + immersionIndex * 0.38));
+    var desiredCount = Math.max(24, Math.round(Math.min(150, 46 + depthLevel * 104) * qualityScale));
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
 
@@ -1929,7 +1921,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var fadeIn = Math.min(1, (1.0 - p.z) / 0.18);
       var fadeOut = Math.min(1, (p.z - 0.06) / 0.12);
       var approachGlow = 0.55 + 1.05 * (1 - p.z);
-      var alpha = Math.max(0, Math.min(0.78, p.maxAlpha * fadeIn * fadeOut * purkinjeDim * approachGlow));
+      var depthGlow = 1.0 + 0.72 * depthLevel;
+      var alpha = Math.max(0, Math.min(0.88, p.maxAlpha * fadeIn * fadeOut * purkinjeDim * approachGlow * depthGlow));
       // Short trails connect the previous and current projected positions.
       // Since perspective is centered on (cx, cy), each trail follows a radial ray.
       if (p.lastX !== null && p.lastY !== null && alpha > 0.012) {
