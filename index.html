@@ -194,7 +194,6 @@
       <button id="btn-audio">Звук: Выкл</button>
       <button id="btn-camera">Камера: Выкл</button>
       <button id="btn-words" aria-expanded="false">Слова</button>
-      <button id="btn-soft-exit" type="button">Завершить мягко</button>
     </div>
   </div>
   <div class="intention-box" id="intention-box" hidden>
@@ -346,6 +345,11 @@
   var irisProxyBaseline = null;
   var irisProxyDeltaSmoothed = 0;
   var tunnelStrength = 0;
+  // Continuous fixation progression: a five-minute ramp, then a sustained high-flow state.
+  var fixationFlowSeconds = 0;
+  var fixationFlowProgress = 0;
+  var fixationFlowLostAt = 0;
+  var gazeHuePhase = 0;
   // BioStateTracker / SessionDirector: inference stays in the existing MediaPipe
   // callback; render() only consumes smoothed, low-cost state.
   var bioGazeSamples = [];
@@ -354,7 +358,6 @@
   var bioBlinkRelax = 0.5;
   var bioPhase = 'PACING';
   var bioPhaseTarget = 'PACING';
-  var softExitRequested = false;
   var sessionStartAt = 0;
   var activeSessionDuration = 0;
   var sessionResumeAt = 0;
@@ -1006,9 +1009,34 @@
     lensSprite = lc;
   }
   initSceneSprites();
+  function makeRainbowIrisSprite() {
+    var c = document.createElement('canvas');
+    c.width = c.height = 256;
+    var g = c.getContext('2d');
+    var grad = g.createConicGradient(0, 128, 128);
+    grad.addColorStop(0.00, 'rgba(255,70,100,0.82)');
+    grad.addColorStop(0.16, 'rgba(255,190,70,0.78)');
+    grad.addColorStop(0.32, 'rgba(110,235,130,0.76)');
+    grad.addColorStop(0.48, 'rgba(65,210,235,0.82)');
+    grad.addColorStop(0.64, 'rgba(95,105,255,0.82)');
+    grad.addColorStop(0.80, 'rgba(210,90,245,0.78)');
+    grad.addColorStop(1.00, 'rgba(255,70,100,0.82)');
+    g.fillStyle = grad;
+    g.beginPath(); g.arc(128, 128, 119, 0, Math.PI * 2); g.fill();
+    g.globalCompositeOperation = 'destination-in';
+    var mask = g.createRadialGradient(128,128,55,128,128,124);
+    mask.addColorStop(0,'rgba(255,255,255,0)');
+    mask.addColorStop(0.34,'rgba(255,255,255,0.10)');
+    mask.addColorStop(0.58,'rgba(255,255,255,0.82)');
+    mask.addColorStop(0.78,'rgba(255,255,255,0.34)');
+    mask.addColorStop(1,'rgba(255,255,255,0)');
+    g.fillStyle=mask; g.fillRect(0,0,256,256);
+    return c;
+  }
   function initPaletteSprites() {
     if (paletteSprites) return;
     paletteSprites = {
+      rainbowIris: makeRainbowIrisSprite(),
       steel: makeSoftSprite('74,123,183', 256, 0.82, 0.36),
       indigo: makeSoftSprite('59,40,204', 256, 0.88, 0.42),
       violet: makeSoftSprite('106,13,173', 256, 0.78, 0.36),
@@ -1608,20 +1636,10 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
   }
 
   function SessionDirector_update(now) {
-    var elapsed = getActiveSessionDuration(now) / 1000;
-    var returning = softExitRequested || elapsed >= 870;
-    if (returning) bioPhaseTarget = 'REORIENTATION';
-    else if (bioPhase === 'DEEPENING' ? immersionIndex > DEEPENING_EXIT : immersionIndex >= DEEPENING_ENTER) bioPhaseTarget = 'DEEPENING';
+    if (bioPhase === 'DEEPENING' ? immersionIndex > DEEPENING_EXIT : immersionIndex >= DEEPENING_ENTER) bioPhaseTarget = 'DEEPENING';
     else if (bioPhase === 'FIXATION' ? gazeStability > FIXATION_EXIT : gazeStability >= FIXATION_ENTER) bioPhaseTarget = 'FIXATION';
     else bioPhaseTarget = 'PACING';
-    if (returning) {
-      if (bioPhase !== 'REORIENTATION') {
-        bioPhase = 'REORIENTATION';
-        phaseChangedAt = now;
-      }
-    } else {
-      changePhase(bioPhaseTarget, now);
-    }
+    changePhase(bioPhaseTarget, now);
     var target=bioPhase==='REORIENTATION'?1:(bioPhase==='DEEPENING'?0.92:(bioPhase==='FIXATION'?0.62:0.18));
     bioReorient += (target-bioReorient)*0.012;
     bioFog += ((bioPhase==='DEEPENING'?0.58:(bioPhase==='FIXATION'?0.30:0.12))-bioFog)*0.018;
@@ -1711,22 +1729,30 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       }
     }
 
-    // Сеанс рассчитан на 15 минут; последние 30 секунд — обязательная реориентация.
+    // Сеанс не имеет автоматического тайм-аута или принудительного выхода.
     SessionDirector_update(perfNow);
     maybeSpeakAffirmation(perfNow);
-    var phaseReturn = Math.max(smoothstep(870.0, 900.0, simTime), bioReorient);
+    var phaseReturn = 0;
     var phase2to3 = smoothstep(0.42, 0.72, immersionIndex) * (1.0 - phaseReturn);
     // Ядро не пульсирует: глубина и яркость его свечения не зависят от временных циклов.
     var purkinjeDim = 1.0;
     // Однонаправленная скорость туннеля определяется биометрией глаз и мимики.
-    var biometricFlow = 0.18 + 0.82 * immersionIndex + 0.16 * gazeStability + 0.12 * faceCalm +
-      0.72 * tunnelStrength;
+    var biometricFlow = 0.12 + 0.55 * immersionIndex + 0.18 * gazeStability + 0.10 * faceCalm +
+      0.95 * tunnelStrength;
     // Subtle relative iris-landmark modulation. This is NOT a direct pupil measurement;
     // the true pupil response requires image-based pupil segmentation and calibration.
     var irisRelativeChange = (eyeTrackingActive && irisProxyBaseline && irisProxyBaseline > 0)
       ? Math.max(-0.15, Math.min(0.15, eyeIrisSizeSmoothed / irisProxyBaseline - 1)) : 0;
     var irisMotionFactor = 1 + irisRelativeChange * 0.75;
-    var adaptedFlowSpeed = Math.max(0.045, Math.min(1.35, biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase) * irisMotionFactor));
+    // Speed keeps climbing throughout the five-minute build; after that it remains
+    // in a continuous accelerated stream. Eye stability and gaze direction modulate it.
+    var postRampBoost = 1 + Math.log1p(Math.max(0, fixationFlowSeconds - 300) / 45) * 0.85;
+    var fixationSpeedBoost = 1 + fixationFlowProgress * 3.8;
+    var gazeDrive = eyeTrackingActive && eyeStableLastSeenAt > 0 && (perfNow - eyeStableLastSeenAt) < 900
+      ? (0.20 + 0.80 * gazeStability) : 0.08;
+    var adaptedFlowSpeed = Math.max(0.025, Math.min(12.0,
+      biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase) * irisMotionFactor *
+      fixationSpeedBoost * postRampBoost * gazeDrive));
 
     // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
     var colorTracking = eyeTrackingActive;
@@ -1762,8 +1788,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
     if (!hud.classList.contains('hidden')) {
       var pName = 'I · Подстройка';
-      if (phaseReturn > 0.08 || simTime >= 870) pName = 'IV · Мягкий выход';
-      else if (immersionIndex >= 0.55) pName = 'III · Непрозрачный транс';
+      if (immersionIndex >= 0.55) pName = 'III · Глубокий поток';
       else if (immersionIndex >= 0.28) pName = 'II · Фиксация';
     }
 
@@ -1783,12 +1808,22 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // Камера оценивает стабильность прокси взгляда, а не само периферическое зрение.
     var fixationFresh = eyeStableLastSeenAt > 0 && (perfNow - eyeStableLastSeenAt) < 900;
     var heldFor = (eyeTrackingActive && eyeStableSince && fixationFresh) ? Math.max(0, (perfNow - eyeStableSince) / 1000) : 0;
-    // Start immediately on stable fixation, then ease in over 8 seconds. Brief blinks
-    // do not interrupt it; only a sustained gaze loss lets the tunnel ease back out.
-    var fixationRamp = heldFor > 0 ? smoothstep(0, 8, heldFor) : 0;
-    var tunnelTarget = eyeTrackingActive && fixationFresh
-      ? Math.max(immersionIndex * 0.72, fixationRamp) : 0;
-    var tunnelTau = tunnelTarget > tunnelStrength ? 1.10 : 1.80;
+    // Five-minute progressive build while fixation is held. Short blinks are tolerated;
+    // sustained gaze loss gently releases the build without resetting the whole session.
+    if (eyeTrackingActive && fixationFresh && heldFor > 0) {
+      fixationFlowSeconds += dt * (0.35 + 0.65 * gazeStability);
+      fixationFlowLostAt = 0;
+    } else {
+      if (!fixationFlowLostAt) fixationFlowLostAt = perfNow;
+      if (perfNow - fixationFlowLostAt > 1200) {
+        fixationFlowSeconds = Math.max(0, fixationFlowSeconds - dt * 0.22);
+      }
+    }
+    fixationFlowProgress = smoothstep(0, 300, fixationFlowSeconds);
+    var fixationConfidence = eyeTrackingActive && fixationFresh
+      ? Math.max(0, Math.min(1, 0.28 + gazeStability * 0.72)) : 0;
+    var tunnelTarget = fixationConfidence * Math.max(fixationFlowProgress, immersionIndex * 0.72);
+    var tunnelTau = tunnelTarget > tunnelStrength ? 1.65 : 2.40;
     tunnelStrength += (tunnelTarget - tunnelStrength) * (1 - Math.exp(-dt / tunnelTau));
 
     // До фиксации сцена почти плоская и тёмная: никаких готовых очертаний туннеля.
@@ -1815,6 +1850,18 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       ctx.drawImage(paletteSprites.violet, cx - minDim * 0.43, cy - minDim * 0.43, minDim * 0.86, minDim * 0.86);
       ctx.restore();
     }
+    // A soft prismatic iris around the gaze focal point; hue rotation follows eye movement.
+    if (colorTracking && tunnelStrength > 0.025 && qualityLevel < 3) {
+      gazeHuePhase += safeDt * (0.10 + currentTunnelSpeed * 0.025) * (0.35 + gazeStability);
+      var irisSize = minDim * (0.20 + 0.10 * fixationFlowProgress);
+      ctx.save();
+      ctx.translate(fixationX, fixationY);
+      ctx.rotate(gazeHuePhase + (eyeGazePositionSmoothed - 0.5) * 1.4);
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = (0.10 + 0.22 * tunnelStrength) * (0.55 + 0.45 * gazeStability);
+      ctx.drawImage(paletteSprites.rainbowIris, -irisSize / 2, -irisSize / 2, irisSize, irisSize);
+      ctx.restore();
+    }
     var depthR = minDim * (0.48 - 0.06 * phase2to3);
     var nebAlpha = 0.05 + tunnelStrength * 0.10;
     if (qualityLevel < 3 && tunnelStrength > 0.001) {
@@ -1828,13 +1875,14 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // point toward the screen edge. No gradients or offscreen allocations per frame.
     if (tunnelStrength > 0.015) {
       var baseZ = tunnelTravel;
-      var ringCount = qualityLevel === 3 ? 5 : 10;
+      var ringCount = qualityLevel === 3 ? 5 : (qualityLevel === 2 ? 8 : 12);
+      var apertureScale = 1 - 0.34 * fixationFlowProgress * tunnelStrength;
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
       for (var tz = 0; tz < ringCount; tz++) {
         var z = (baseZ + tz / 10) % 1.0;
         var perspective = Math.pow(z, 2.2);
-        var ringScale = 0.025 + perspective * 1.72;
+        var ringScale = (0.025 + perspective * 1.72) * apertureScale;
         var ringW = minDim * ringScale * 1.58;
         var ringH = minDim * ringScale * 1.20;
         var depthAlpha = Math.sin(z * Math.PI);
@@ -1889,8 +1937,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       ctx.restore();
     }
 
-    var depthLevel = Math.max(0, Math.min(1, tunnelStrength * 0.62 + immersionIndex * 0.38));
-    var desiredCount = Math.max(24, Math.round(Math.min(150, 46 + depthLevel * 104) * qualityScale));
+    var depthLevel = Math.max(0, Math.min(1, tunnelStrength * 0.55 + fixationFlowProgress * 0.45));
+    var flowDensity = 46 + fixationFlowProgress * 190 + Math.min(80, Math.max(0, currentTunnelSpeed - 1) * 12);
+    var desiredCount = Math.max(24, Math.round(Math.min(316, flowDensity) * qualityScale));
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
 
@@ -1917,12 +1966,12 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         continue;
       }
 
-      var pr = Math.min(p.baseSize * Math.pow(scale, 1.12) * 1.15, 7.5);
+      var pr = Math.min(p.baseSize * Math.pow(scale, 1.12) * (1.15 + fixationFlowProgress * 0.35), 8.5);
       var fadeIn = Math.min(1, (1.0 - p.z) / 0.18);
       var fadeOut = Math.min(1, (p.z - 0.06) / 0.12);
       var approachGlow = 0.55 + 1.05 * (1 - p.z);
-      var depthGlow = 1.0 + 0.72 * depthLevel;
-      var alpha = Math.max(0, Math.min(0.88, p.maxAlpha * fadeIn * fadeOut * purkinjeDim * approachGlow * depthGlow));
+      var depthGlow = 1.0 + 1.15 * depthLevel;
+      var alpha = Math.max(0, Math.min(0.94, p.maxAlpha * fadeIn * fadeOut * purkinjeDim * approachGlow * depthGlow));
       // Short trails connect the previous and current projected positions.
       // Since perspective is centered on (cx, cy), each trail follows a radial ray.
       if (p.lastX !== null && p.lastY !== null && alpha > 0.012) {
@@ -2183,10 +2232,6 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
 
 
-  var softExitButton=document.getElementById('btn-soft-exit');
-  if(softExitButton) softExitButton.addEventListener('click',function(e){
-    e.stopPropagation(); softExitRequested=true; SessionDirector_update(performance.now()); scheduleHudHide();
-  });
   var voiceFileInput=document.getElementById('pa-voice-file');
   paVoiceElement=document.getElementById('pa-voice-audio');
   if(voiceFileInput && paVoiceElement) voiceFileInput.addEventListener('change',function(){
