@@ -1748,12 +1748,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // in a continuous accelerated stream. Eye stability and gaze direction modulate it.
     var postRampBoost = 1 + Math.log1p(Math.max(0, fixationFlowSeconds - 300) / 45) * 0.85;
     var fixationSpeedBoost = 1 + fixationFlowProgress * 3.8;
-    var vortexFlightBoost = 1 + 0.22 * vortexFlight;
     var gazeDrive = eyeTrackingActive && eyeStableLastSeenAt > 0 && (perfNow - eyeStableLastSeenAt) < 900
       ? (0.20 + 0.80 * gazeStability) : 0.08;
     var adaptedFlowSpeed = Math.max(0.025, Math.min(12.0,
       biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase) * irisMotionFactor *
-      fixationSpeedBoost * postRampBoost * vortexFlightBoost * gazeDrive));
+      fixationSpeedBoost * postRampBoost * gazeDrive));
 
     // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
     var colorTracking = eyeTrackingActive;
@@ -1793,6 +1792,18 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       else if (immersionIndex >= 0.28) pName = 'II · Фиксация';
     }
 
+    // Единственная пространственная ось сцены: центральная точка фиксации взгляда.
+    // Кольца, частицы, глубинный свет и ядро используют одни координаты.
+    var screenCenterX = width * 0.5;
+    var screenCenterY = height * 0.5;
+    var fixationX = screenCenterX + (vanishingX - screenCenterX) * focalDepthScale;
+    var fixationY = screenCenterY + (vanishingY - screenCenterY) * focalDepthScale;
+    var cx = fixationX;
+    var cy = fixationY;
+    var minDim = Math.min(width, height);
+    var maxDim = Math.max(width, height);
+    var diagHalf = Math.sqrt(cx * cx + cy * cy);
+
     updateAudioState();
 
     // Скрытая глубина включается только после длительной устойчивой центральной фиксации.
@@ -1811,30 +1822,14 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       }
     }
     fixationFlowProgress = smoothstep(0, 300, fixationFlowSeconds);
-    // Four visual chapters: slow chaotic formation (0–5 min), sustained
-    // high-speed vortex flight (5–8 min), a brief flash at minute eight,
-    // then free wandering through a spacious particle field.
+    // Three visual chapters: chaotic formation (0–5 min), vortex flight (5–10 min),
+    // then a quiet, dense cosmic field after the transition flash at minute ten.
     var vortexFormation = smoothstep(0, 300, fixationFlowSeconds);
-    var vortexFlight = smoothstep(300, 318, fixationFlowSeconds);
-    var cosmicCalm = smoothstep(480, 510, fixationFlowSeconds);
-    var transitionFlash = Math.exp(-Math.pow((fixationFlowSeconds - 480) / 2.8, 2));
-    // Keep particles visibly approaching after the vortex dissolves; reduce
-    // directed tunnel travel, not all motion.
-    var particleMotionScale = 1 - 0.38 * cosmicCalm;
+    var vortexFlight = smoothstep(300, 330, fixationFlowSeconds);
+    var cosmicCalm = smoothstep(600, 630, fixationFlowSeconds);
+    var transitionFlash = Math.exp(-Math.pow((fixationFlowSeconds - 600) / 2.8, 2));
+    var particleMotionScale = 1 - 0.78 * cosmicCalm;
     var focalDepthScale = 1 - 0.48 * vortexFormation + 0.38 * cosmicCalm;
-
-    // Calculate the fixation point only after the phase scale has been updated.
-    // Keeping this after the timing block prevents NaN coordinates on every frame.
-    var screenCenterX = width * 0.5;
-    var screenCenterY = height * 0.5;
-    var fixationX = screenCenterX + (vanishingX - screenCenterX) * focalDepthScale;
-    var fixationY = screenCenterY + (vanishingY - screenCenterY) * focalDepthScale;
-    var cx = fixationX;
-    var cy = fixationY;
-    var minDim = Math.min(width, height);
-    var maxDim = Math.max(width, height);
-    var diagHalf = Math.sqrt(cx * cx + cy * cy);
-
     var fixationConfidence = eyeTrackingActive && fixationFresh
       ? Math.max(0, Math.min(1, 0.28 + gazeStability * 0.72)) : 0;
     var tunnelTarget = fixationConfidence * Math.max(fixationFlowProgress, immersionIndex * 0.72);
@@ -1998,24 +1993,17 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         p.py2 += p.wy2 * particleFlowSpeed * dt;
       }
 
-      var freeDrift = 1 + 1.35 * cosmicCalm;
-      var wanderX = (Math.sin(p.px1) * 0.65 + Math.cos(p.px2) * 0.35) * p.chaosAmp * freeDrift;
-      var wanderY = (Math.cos(p.py1) * 0.65 + Math.sin(p.py2) * 0.35) * p.chaosAmp * freeDrift;
+      var wanderX = (Math.sin(p.px1) * 0.65 + Math.cos(p.px2) * 0.35) * p.chaosAmp;
+      var wanderY = (Math.cos(p.py1) * 0.65 + Math.sin(p.py2) * 0.35) * p.chaosAmp;
 
       var scale = focal / Math.max(p.z, 0.05);
       var rawX = p.x3d + wanderX;
       var rawY = p.y3d + wanderY;
-      // The spiral is strong during flight, then dissolves into independent
-      // curved trajectories. Small gaze shifts gently steer the vortex axis.
-      var gazeSteer = ((eyeGazePositionSmoothed - 0.5) * 0.16) +
-        ((eyeGazeYSmoothed - 0.5) * 0.10);
-      var orbitAngle = vortexFormation * (1 - cosmicCalm) *
-        (0.55 + (1 - p.z) * 2.25 + gazeSteer) +
-        Math.sin(simTime * 0.18 + p.px2) * 0.08 * vortexFormation * (1 - cosmicCalm) +
-        Math.sin(simTime * (0.12 + p.z * 0.08) + p.py1) * 0.24 * cosmicCalm;
+      var orbitAngle = vortexFormation * (0.55 + (1 - p.z) * 2.25) +
+        Math.sin(simTime * 0.18 + p.px2) * 0.08 * vortexFormation;
       var orbitX = rawX * Math.cos(orbitAngle) - rawY * Math.sin(orbitAngle);
       var orbitY = rawX * Math.sin(orbitAngle) + rawY * Math.cos(orbitAngle);
-      var calmDrift = 1 + 0.12 * cosmicCalm;
+      var calmDrift = 1 - 0.30 * cosmicCalm;
       var sx = cx + orbitX * scale * calmDrift;
       var sy = cy + orbitY * scale * calmDrift;
 
