@@ -946,7 +946,7 @@
 
   function createParticle(randomZ) {
     var angle = Math.random() * Math.PI * 2;
-    var spread = 18 + Math.random() * 360;
+    var spread = 28 + Math.random() * 550;
     return {
       x3d: Math.cos(angle) * spread,
       y3d: Math.sin(angle) * spread,
@@ -1821,8 +1821,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var cosmicCalm = smoothstep(480, 510, fixationFlowSeconds);
     var transitionFlash = Math.exp(-Math.pow((fixationFlowSeconds - 480) / 2.0, 2));
     var vortexPresence = vortexFormation * (1 - cosmicCalm);
-    var particleMotionScale = 1.0;
-    var focalDepthScale = 1 - 0.42 * vortexFormation + 0.24 * cosmicCalm;
+    // The tunnel is a consequence of actual scene velocity, not a pre-drawn static shape.
+    // Slow movement keeps the field open and sparse; fast flow curls particles and haze into depth.
+    var speedTunnel = smoothstep(0.28, 2.15, currentTunnelSpeed);
+    var particleMotionScale = 0.82 + speedTunnel * 1.35;
+    var focalDepthScale = 1 - 0.56 * vortexFormation + 0.34 * cosmicCalm;
 
     // Calculate the fixation point only after the phase scale has been updated.
     // Keeping this after the timing block prevents NaN coordinates on every frame.
@@ -1839,8 +1842,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
     var fixationConfidence = eyeTrackingActive && fixationFresh
       ? Math.max(0, Math.min(1, 0.28 + gazeStability * 0.72)) : 0;
-    var tunnelTarget = fixationConfidence * Math.max(fixationFlowProgress, immersionIndex * 0.72) * (1 - cosmicCalm);
-    var tunnelTau = tunnelTarget > tunnelStrength ? 1.65 : 2.40;
+    var tunnelTarget = fixationConfidence * Math.max(fixationFlowProgress, immersionIndex * 0.72) *
+      speedTunnel * (1 - cosmicCalm);
+    var tunnelTau = tunnelTarget > tunnelStrength ? 1.35 : 2.15;
     tunnelStrength += (tunnelTarget - tunnelStrength) * (1 - Math.exp(-dt / tunnelTau));
 
     // До фиксации сцена почти плоская и тёмная: никаких готовых очертаний туннеля.
@@ -1900,10 +1904,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // initially chaotic field and curl into a broad tube over the first five minutes.
     if (tunnelStrength > 0.012 && qualityLevel < 3) {
       var cloudPulse = 0.5 + 0.5 * Math.sin(simTime * (0.55 + currentTunnelSpeed * 0.025));
-      var cloudRadius = minDim * (0.20 + 0.72 * vortexPresence) * (1 + 0.025 * cloudPulse);
+      var cloudRadius = minDim * (0.13 + 0.88 * vortexPresence * speedTunnel) *
+        (1 + 0.045 * cloudPulse * speedTunnel);
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = tunnelStrength * (0.035 + 0.065 * vortexPresence) * (1 - 0.35 * cosmicCalm);
+      ctx.globalAlpha = tunnelStrength * speedTunnel * (0.025 + 0.105 * vortexPresence) * (1 - 0.35 * cosmicCalm);
       ctx.drawImage(hazeSprite, fixationX - cloudRadius, fixationY - cloudRadius,
         cloudRadius * 2, cloudRadius * 2);
       ctx.globalAlpha *= 0.72;
@@ -1917,7 +1922,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     if (tunnelStrength > 0.015) {
       var baseZ = tunnelTravel;
       var ringCount = qualityLevel === 3 ? 5 : (qualityLevel === 2 ? 8 : 12);
-      var apertureScale = (1 + 0.82 * vortexPresence) * (1 - 0.62 * cosmicCalm);
+      var apertureScale = (1 + 1.02 * vortexPresence * speedTunnel) * (1 - 0.62 * cosmicCalm);
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
       for (var tz = 0; tz < ringCount; tz++) {
@@ -1927,7 +1932,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         var ringW = minDim * ringScale * 1.58;
         var ringH = minDim * ringScale * 1.20;
         var depthAlpha = Math.sin(z * Math.PI);
-        var ringAlpha = tunnelStrength * (0.10 + 0.18 * immersionIndex) * depthAlpha *
+        var ringAlpha = tunnelStrength * speedTunnel * (0.08 + 0.22 * immersionIndex) * depthAlpha *
           (1 - 0.38 * cosmicCalm);
         if (ringAlpha <= 0.001) continue;
         ctx.globalAlpha = ringAlpha * (0.30 + 0.45 * ringRelax);
@@ -1985,7 +1990,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
 
-    var focal = minDim * 0.00042;
+    var focal = minDim * 0.00125;
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
       if (!isPaused) {
@@ -2006,9 +2011,10 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var scale = focal / Math.max(p.z, 0.05);
       var rawX = p.x3d + wanderX;
       var rawY = p.y3d + wanderY;
-      var orbitAngle = vortexPresence * (0.72 + (1 - p.z) * 2.75) +
-        Math.sin(simTime * 0.24 * p.drift + p.px2) * 0.14 * vortexPresence +
-        vortexFlight * (simTime * 0.48 * p.drift + p.py1 * 0.22);
+      var orbitAngle = vortexPresence * speedTunnel * (0.48 + (1 - p.z) * 3.35) +
+        Math.sin(simTime * (0.18 + currentTunnelSpeed * 0.12) * p.drift + p.px2) *
+          0.18 * vortexPresence * speedTunnel +
+        vortexFlight * speedTunnel * (simTime * 0.72 * p.drift + p.py1 * 0.30);
       var orbitX = rawX * Math.cos(orbitAngle) - rawY * Math.sin(orbitAngle);
       var orbitY = rawX * Math.sin(orbitAngle) + rawY * Math.cos(orbitAngle);
       var freeDriftX = Math.sin(simTime * 0.19 * p.drift + p.px2) * 34 * cosmicCalm;
@@ -2016,7 +2022,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var calmDrift = 1 + 0.20 * cosmicCalm;
       var sx = cx + orbitX * scale * calmDrift + freeDriftX;
       var sy = cy + orbitY * scale * calmDrift + freeDriftY;
-      if (!isFinite(sx) || !isFinite(sy) || !isFinite(p.z) || !isFinite(p.z)) { particles[i] = createParticle(true); continue; }
+      if (!isFinite(sx) || !isFinite(sy) || !isFinite(p.z)) { particles[i] = createParticle(true); continue; }
 
       if (p.z <= 0.045 || p.z > 1.08 || sx < -Math.max(80, width * 0.22) || sx > width + Math.max(80, width * 0.22) || sy < -Math.max(80, height * 0.22) || sy > height + Math.max(80, height * 0.22)) {
         particles[i] = createParticle(false);
@@ -2026,12 +2032,14 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var phaseParticleSize = (1 - 0.56 * cosmicCalm) * (1 + 0.22 * vortexFormation);
       var pr = Math.max(0.55, Math.min(p.baseSize * Math.pow(scale, 1.12) *
         (1.15 + fixationFlowProgress * 0.22) * phaseParticleSize, 9.5));
-      var fadeIn = Math.min(1, Math.max(0.28, (1.04 - p.z) / 0.20));
+      var depthVisibility = Math.max(0.10, Math.min(1, 1.12 - p.z));
+      var fadeIn = Math.min(1, Math.max(0.10, (1.08 - p.z) / 0.92));
       var fadeOut = Math.min(1, Math.max(0.18, (p.z - 0.045) / 0.10));
-      var approachGlow = 0.72 + 0.82 * (1 - p.z);
+      var approachGlow = 0.62 + 1.05 * (1 - p.z);
       var depthGlow = 1.0 + 0.72 * depthLevel;
       var twinkle = 0.82 + 0.18 * Math.sin(simTime * (0.8 + p.drift) + p.twinkle);
-      var alpha = Math.max(0, Math.min(0.98, p.maxAlpha * fadeIn * fadeOut * purkinjeDim * approachGlow * depthGlow * twinkle));
+      var alpha = Math.max(0, Math.min(0.98, p.maxAlpha * fadeIn * fadeOut * depthVisibility *
+        purkinjeDim * approachGlow * depthGlow * twinkle));
       // Short trails connect the previous and current projected positions.
       // Since perspective is centered on (cx, cy), each trail follows a radial ray.
       if (p.lastX !== null && p.lastY !== null && alpha > 0.012) {
@@ -2084,7 +2092,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     ctx.drawImage(paletteSprites.lavender, cx - haloR, cy - haloR, haloR * 2, haloR * 2);
     ctx.restore();
 
-    var coreR = Math.max(3.2, minDim * (0.013 - 0.003 * vortexFormation + 0.002 * cosmicCalm));
+    // The focal point visually recedes as the vortex accelerates, then comes slightly forward in free space.
+    var coreR = Math.max(2.4, minDim * (0.013 * (1 - 0.48 * vortexFormation) + 0.002 * cosmicCalm));
     ctx.save(); ctx.globalCompositeOperation = 'screen';
     ctx.globalAlpha = 0.38 + gazeStability * 0.42;
     ctx.drawImage(gazeStability > 0.5 ? paletteSprites.indigo : paletteSprites.steel,
