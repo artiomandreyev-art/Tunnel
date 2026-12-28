@@ -430,7 +430,7 @@
   var textOpacitySmoothed = 0;
 
   var particles = [];
-  var starCenterX = null, starCenterY = null;
+  var starCenterX = 0, starCenterY = 0, starFlightSpeed = 8;
   var simTime = 0;
   var lastTime = performance.now();
   var rafId = 0;
@@ -946,26 +946,30 @@
   resize();
   setTimeout(resize, 150);
 
-  // Independent 3D stars in a cylindrical volume. The central blind zone
-  // keeps trajectories around the viewing axis instead of through the pupil.
   function createParticle(randomZ) {
-    var z = randomZ ? (100 + Math.random() * 900) : 1000;
+    // 3D star inside a cylindrical corridor. The central blind cylinder is
+    // excluded at spawn; x/y stay fixed while z approaches the camera.
     var angle = Math.random() * Math.PI * 2;
-    var radial = z * (0.16 + Math.random() * 0.72);
-    var palette = Math.random();
-    var color = palette < 0.34 ? [238,248,255] : palette < 0.57 ? [151,220,255] :
-      palette < 0.77 ? [42,205,255] : palette < 0.91 ? [45,82,230] :
-      palette < 0.965 ? [160,105,255] : [238,75,210];
+    var z = randomZ ? (0.1 + Math.random() * 999.9) : 1000;
+    var minDimLocal = Math.max(1, Math.min(width || 428, height || 926));
+    var focalLocal = minDimLocal * 0.92;
+    var minBlindRadius = minDimLocal * 0.11;
+    var radialWorld = minBlindRadius + minDimLocal * (0.04 + Math.random() * 0.52);
+    var palettePick = Math.random();
+    var hue = palettePick < 0.34 ? 205 + Math.random() * 18 :
+      (palettePick < 0.62 ? 188 + Math.random() * 16 :
+      (palettePick < 0.84 ? 220 + Math.random() * 22 : 252 + Math.random() * 34));
     return {
-      x3d: Math.cos(angle) * radial,
-      y3d: Math.sin(angle) * radial,
+      x3d: Math.cos(angle) * radialWorld,
+      y3d: Math.sin(angle) * radialWorld,
       z: z,
-      speedJitter: 0.78 + Math.random() * 0.48,
-      size: 0.55 + Math.random() * 1.15,
-      color: color,
-      alphaJitter: 0.52 + Math.random() * 0.48,
-      prevX: null,
-      prevY: null
+      hue: hue,
+      sat: 28 + Math.random() * 48,
+      lum: 72 + Math.random() * 27,
+      baseAlpha: 0.28 + Math.random() * 0.62,
+      baseWidth: 0.45 + Math.random() * 0.85,
+      lastX: null,
+      lastY: null
     };
   }
 
@@ -1853,237 +1857,95 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var tunnelTau = tunnelTarget > tunnelStrength ? 1.65 : 2.40;
     tunnelStrength += (tunnelTarget - tunnelStrength) * (1 - Math.exp(-dt / tunnelTau));
 
-    // До фиксации сцена почти плоская и тёмная: никаких готовых очертаний туннеля.
-    // Центральная глубина проявляется только вместе с устойчивой фиксацией.
-    // Canvas frame uses prebuilt color sprites only; no gradient allocation in rAF.
-    ctx.fillStyle = '#03050B';
-    ctx.fillRect(0, 0, width, height);
-    if (transitionFlash > 0.008) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = transitionFlash * 0.16;
-      ctx.fillStyle = '#d9e8ff';
-      ctx.fillRect(0, 0, width, height);
-      ctx.restore();
-    }
-    var peripheralSprite = eyeGazePositionSmoothed < 0.38 ? paletteSprites.sapphire :
-      (eyeGazePositionSmoothed > 0.62 ? paletteSprites.amethyst : paletteSprites.teal);
-    var peripheralAlpha = colorTracking ? (0.10 + Math.abs(eyeGazePositionSmoothed - 0.5) * 0.18) : 0.035;
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = peripheralAlpha;
-    var peripheralSize = maxDim * 1.62;
-    ctx.drawImage(peripheralSprite, cx - peripheralSize / 2, cy - peripheralSize / 2, peripheralSize, peripheralSize);
-    ctx.restore();
-    var coreColorSprite = paletteSprites.steel;
-    var coreMix = gazeStability;
-    if (colorTracking) {
-      ctx.save(); ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = 0.18 + 0.28 * coreMix;
-      ctx.drawImage(paletteSprites.indigo, cx - minDim * 0.62, cy - minDim * 0.62, minDim * 1.24, minDim * 1.24);
-      ctx.globalAlpha = 0.08 + 0.20 * coreMix;
-      ctx.drawImage(paletteSprites.violet, cx - minDim * 0.43, cy - minDim * 0.43, minDim * 0.86, minDim * 0.86);
-      ctx.restore();
-    }
-    // A soft prismatic iris around the gaze focal point; hue rotation follows eye movement.
-    if (colorTracking && tunnelStrength > 0.025 && qualityLevel < 3) {
-      gazeHuePhase += safeDt * (0.10 + currentTunnelSpeed * 0.025) * (0.35 + gazeStability);
-      var irisSize = minDim * (0.27 - 0.12 * vortexFormation + 0.09 * cosmicCalm);
-      ctx.save();
-      ctx.translate(fixationX, fixationY);
-      ctx.rotate(gazeHuePhase + (eyeGazePositionSmoothed - 0.5) * 1.4);
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = (0.10 + 0.22 * tunnelStrength) * (0.55 + 0.45 * gazeStability);
-      ctx.drawImage(paletteSprites.rainbowIris, -irisSize / 2, -irisSize / 2, irisSize, irisSize);
-      ctx.restore();
-    }
-    var depthR = minDim * (0.48 - 0.06 * phase2to3);
-    var nebAlpha = 0.05 + tunnelStrength * 0.10;
-    if (qualityLevel < 3 && tunnelStrength > 0.001) {
-      ctx.save(); ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = nebAlpha;
-      ctx.drawImage(paletteSprites.velvet, fixationX - depthR, fixationY - depthR, depthR * 2, depthR * 2);
-      ctx.restore();
-    }
+    // Reference-matched star tunnel: pure 3D particle projection, no drawn
+    // rings, circles, spirals, shells, haze sprites or 2D tunnel ornaments.
     var canvasRenderStart = performance.now();
+    var screenCenterX = width * 0.5;
+    var screenCenterY = height * 0.5;
+    var minDim = Math.min(width, height);
+    var maxDim = Math.max(width, height);
+    var parallaxX = (eyeGazePositionSmoothed - 0.5) * minDim * 0.045;
+    var parallaxY = (eyeGazeYSmoothed - 0.5) * minDim * 0.045;
+    var parallaxEase = 1 - Math.exp(-safeDt / 0.24);
+    if (!(starCenterX > 0)) starCenterX = screenCenterX;
+    if (!(starCenterY > 0)) starCenterY = screenCenterY;
+    starCenterX += (screenCenterX + parallaxX - starCenterX) * parallaxEase;
+    starCenterY += (screenCenterY + parallaxY - starCenterY) * parallaxEase;
+    var cx = starCenterX;
+    var cy = starCenterY;
+    var fixationX = screenCenterX;
+    var fixationY = screenCenterY;
+    var fixationFresh = eyeStableLastSeenAt > 0 && (perfNow - eyeStableLastSeenAt) < 900;
+    var fixationConfidence = eyeTrackingActive && fixationFresh ? gazeStability : 0;
+    var stillnessDrive = Math.max(0, Math.min(1, fixationConfidence));
+    var irisDepthBoost = Math.max(0, Math.min(1, irisRelativeChange / 0.15));
+    var speedEase = 1 - Math.exp(-safeDt / 0.42);
+    var highSpeedGate = smoothstep(0.55, 1.0, fixationFlowProgress) * vortexFlight;
+    var starSpeedTarget = (7 + adaptedFlowSpeed * 235) * (0.24 + 0.76 * stillnessDrive);
+    starSpeedTarget *= 1 + highSpeedGate * 1.25;
+    if (!fixationFresh) starSpeedTarget *= 0.34;
+    starFlightSpeed += (starSpeedTarget - starFlightSpeed) * speedEase;
+    var streakLength = Math.max(0.8, starFlightSpeed * (0.018 + 0.075 * stillnessDrive));
+    streakLength *= 1 + irisDepthBoost * 0.38;
 
-    // Expanding cloud-like vortex: soft overlapping haze bands grow out of the
-    // initially chaotic field and curl into a broad tube over the first five minutes.
-    if (tunnelStrength > 0.012 && qualityLevel < 3) {
-      var cloudPulse = 0.5 + 0.5 * Math.sin(simTime * (0.55 + currentTunnelSpeed * 0.025));
-      var cloudRadius = minDim * (0.20 + 0.72 * vortexFormation) * (1 + 0.025 * cloudPulse);
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = tunnelStrength * (0.035 + 0.065 * vortexFormation) * (1 - 0.35 * cosmicCalm);
-      ctx.drawImage(hazeSprite, fixationX - cloudRadius, fixationY - cloudRadius,
-        cloudRadius * 2, cloudRadius * 2);
-      ctx.globalAlpha *= 0.72;
-      ctx.drawImage(paletteSprites.violet, fixationX - cloudRadius * 0.78,
-        fixationY - cloudRadius * 0.78, cloudRadius * 1.56, cloudRadius * 1.56);
-      ctx.restore();
-    }
-
-    // Optical-flow tunnel: cached lensSprite gates travel from the vanishing
-    // point toward the screen edge. No gradients or offscreen allocations per frame.
-    if (tunnelStrength > 0.015) {
-      var baseZ = tunnelTravel;
-      var ringCount = qualityLevel === 3 ? 5 : (qualityLevel === 2 ? 8 : 12);
-      var apertureScale = (1 + 0.82 * vortexFormation) * (1 - 0.62 * cosmicCalm);
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      for (var tz = 0; tz < ringCount; tz++) {
-        var z = (baseZ + tz / 10) % 1.0;
-        var perspective = Math.pow(z, 2.2);
-        var ringScale = (0.025 + perspective * 1.72) * apertureScale;
-        var ringW = minDim * ringScale * 1.58;
-        var ringH = minDim * ringScale * 1.20;
-        var depthAlpha = Math.sin(z * Math.PI);
-        var ringAlpha = tunnelStrength * (0.10 + 0.18 * immersionIndex) * depthAlpha *
-          (1 - 0.38 * cosmicCalm);
-        if (ringAlpha <= 0.001) continue;
-        ctx.globalAlpha = ringAlpha * (0.30 + 0.45 * ringRelax);
-        ctx.drawImage(paletteSprites.emerald, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
-        ctx.globalAlpha = ringAlpha * blinkPulse * 0.72;
-        ctx.drawImage(paletteSprites.amber, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
-        ctx.globalAlpha = ringAlpha * blinkTension * 0.34;
-        ctx.drawImage(paletteSprites.lavender, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
-      }
-      ctx.restore();
-    }
-
-
-    // Cached-sprite fog veil: composited softly, never flashes or allocates gradients.
-    if (qualityLevel < 3 && bioFog > 0.005) {
-      ctx.save();
-      ctx.globalCompositeOperation='source-over';
-      ctx.globalAlpha=Math.min(0.30,bioFog*0.34);
-      var fogSize=minDim*(1.55+bioFog*0.22);
-      ctx.drawImage(hazeSprite, fixationX-fogSize/2, fixationY-fogSize/2, fogSize, fogSize);
-      ctx.restore();
-    }
-
-    // Скрытая периферическая линза. Это не нарисованное кольцо: широкая,
-    // неравномерная дымчатая зона создаёт намёк на вогнутую оболочку только
-    // после длительной фиксации. При отведении взгляда она растворяется.
-    if (qualityLevel < 3 && tunnelStrength > 0.001) {
-      var lensAlpha = tunnelStrength;
-      ctx.save();
-      ctx.globalAlpha = lensAlpha * 0.023;
-      var lensSize = minDim * 1.64;
-      ctx.drawImage(lensSprite, cx - lensSize / 2, cy - lensSize / 2, lensSize, lensSize);
-      ctx.restore();
-
-      // Несимметричные боковые облака убирают ощущение идеальной окружности.
-      var hazeBlobs = [
-        [cx - minDim * 0.43, cy - minDim * 0.08, minDim * 0.34, 0.020],
-        [cx + minDim * 0.46, cy + minDim * 0.11, minDim * 0.31, 0.018],
-        [cx + minDim * 0.08, cy - minDim * 0.48, minDim * 0.28, 0.014],
-        [cx - minDim * 0.12, cy + minDim * 0.49, minDim * 0.30, 0.013]
-      ];
-      ctx.save();
-      for (var hb = 0; hb < (qualityLevel >= 2 ? 1 : qualityLevel === 1 ? 2 : hazeBlobs.length); hb++) {
-        var h = hazeBlobs[hb];
-        var hs = h[2] * 2;
-        ctx.globalAlpha = h[3] * lensAlpha;
-        ctx.drawImage(hazeSprite, h[0] - hs / 2, h[1] - hs / 2, hs, hs);
-      }
-      ctx.restore();
-    }
-
-    // Particle-only perspective tunnel: no drawn rings, circles, arcs or spiral geometry.
-    var depthLevel = Math.max(0, Math.min(1, tunnelStrength * 0.55 + fixationFlowProgress * 0.45));
+    ctx.fillStyle = '#02040a';
+    ctx.fillRect(0, 0, width, height);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     var desiredCount = 3200;
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
-
-    // Eye micro-movements shift the projection centre with inertia; stable fixation
-    // increases forward velocity and streak length. Iris landmark proxy is smoothed above.
-    var gazeOffsetX = (eyeGazePositionSmoothed - 0.5) * minDim * 0.11;
-    var gazeOffsetY = (eyeGazeYSmoothed - 0.5) * minDim * 0.09;
-    var parallaxEase = 1 - Math.exp(-safeDt / 0.24);
-    if (typeof starCenterX !== 'number') { starCenterX = screenCenterX; starCenterY = screenCenterY; }
-    var targetStarCenterX = screenCenterX + gazeOffsetX;
-    var targetStarCenterY = screenCenterY + gazeOffsetY;
-    starCenterX += (targetStarCenterX - starCenterX) * parallaxEase;
-    starCenterY += (targetStarCenterY - starCenterY) * parallaxEase;
-    var fixationDrive = Math.max(0, Math.min(1, fixationFlowProgress));
-    var microMotion = Math.min(1, Math.abs(eyeGazePositionTarget-eyeGazePositionSmoothed) * 5 +
-      Math.abs(eyeGazeYTarget-eyeGazeYSmoothed) * 5);
-    var starSpeed = (7 + currentTunnelSpeed * 34 + fixationDrive * 48 + vortexFlight * 115) *
-      (1 - microMotion * 0.20) * (eyeTrackingActive ? (0.72 + gazeStability * 0.28) : 0.72);
-    var fov = minDim * 0.78;
-    var nearZ = 0.1;
-    var farZ = 1000;
-    var hyper = Math.max(0, Math.min(1, (starSpeed - 90) / 360));
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.lineCap = 'round';
+    var fov = minDim * 0.92;
+    var maxTail = Math.min(420, streakLength);
+    var colorBoost = irisDepthBoost * 0.30;
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
-      if (!isPaused) p.z -= starSpeed * p.speedJitter * safeDt * particleMotionScale;
-      if (p.z <= nearZ) {
-        // Re-seed on the far plane with a fresh angle/radius, never at the optical axis.
-        var fresh = createParticle(false);
-        particles[i] = p = fresh;
+      if (!isPaused) p.z -= starFlightSpeed * safeDt;
+      if (p.z <= 0.1 || !isFinite(p.z)) {
+        particles[i] = createParticle(true);
+        p = particles[i];
       }
-      var sx = (p.x3d / p.z) * fov + starCenterX;
-      var sy = (p.y3d / p.z) * fov + starCenterY;
-      if (!isFinite(sx) || !isFinite(sy)) { particles[i] = createParticle(true); continue; }
-      var proximity = 1 - Math.max(nearZ, Math.min(farZ, p.z)) / farZ;
-      var alpha = Math.max(0.025, Math.min(0.98,
-        (0.10 + proximity * 0.88) * p.alphaJitter * (0.58 + depthLevel * 0.42)));
-      var lineWidth = Math.max(0.55, Math.min(3.2, p.size * (0.45 + proximity * 2.0)));
-      // A streak is the actual projected displacement, not a decorative radial line.
-      if (p.prevX !== null && p.prevY !== null) {
-        var dx = sx - p.prevX, dy = sy - p.prevY;
-        var streakBoost = 1 + hyper * 1.35;
-        ctx.beginPath();
-        ctx.moveTo(p.prevX, p.prevY);
-        ctx.lineTo(sx, sy);
-        ctx.strokeStyle = 'rgba(' + p.color[0] + ',' + p.color[1] + ',' + p.color[2] + ',' +
-          Math.min(0.98, alpha * (0.52 + hyper * 0.46)).toFixed(3) + ')';
-        ctx.lineWidth = lineWidth * streakBoost;
-        ctx.stroke();
+      var z = Math.max(0.1, p.z);
+      var tailZ = Math.min(maxTail, Math.max(0.8, starFlightSpeed * 0.035));
+      var prevZ = z + tailZ;
+      var sx = (p.x3d / z) * fov + cx;
+      var sy = (p.y3d / z) * fov + cy;
+      var px = (p.x3d / prevZ) * fov + cx;
+      var py = (p.y3d / prevZ) * fov + cy;
+      if (!isFinite(sx) || !isFinite(sy) || !isFinite(px) || !isFinite(py)) {
+        particles[i] = createParticle(true);
+        continue;
       }
-      p.prevX = sx;
-      p.prevY = sy;
+      var depth = Math.max(0, Math.min(1, 1 - z / 1000));
+      var nearBoost = 0.22 + depth * 1.25;
+      var alpha = Math.min(0.98, p.baseAlpha * (0.12 + depth * 0.92) *
+        (0.72 + stillnessDrive * 0.45));
+      var widthLine = Math.max(0.42, p.baseWidth * (0.48 + depth * 1.9) *
+        (0.55 + highSpeedGate * 1.25));
+      var hue = p.hue;
+      if (irisDepthBoost > 0.02 && hue > 235) hue = Math.min(292, hue + irisDepthBoost * 10);
+      var sat = Math.min(92, p.sat + colorBoost * 30);
+      var light = Math.min(100, p.lum + depth * 12);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(sx, sy);
+      ctx.strokeStyle = 'hsla(' + hue.toFixed(1) + ',' + sat.toFixed(0) + '%,' + light.toFixed(0) + '%,' + alpha.toFixed(3) + ')';
+      ctx.lineWidth = widthLine;
+      ctx.stroke();
+      // Distant stars remain tiny pinpoints; fast/near stars become streaks.
+      if (starFlightSpeed < 28 || depth < 0.035) {
+        ctx.fillStyle = 'rgba(225,240,255,' + Math.min(0.82, alpha * 0.72).toFixed(3) + ')';
+        ctx.fillRect(sx - 0.55, sy - 0.55, 1.1, 1.1);
+      }
     }
     ctx.restore();
 
-    // Обволакивающий туман и периферийное растворение деталей при глубоком погружении.
-    if (immersionIndex > 0.02 && qualityLevel < 3) {
-      var veilAlpha = 0.025 + immersionIndex * 0.19;
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = veilAlpha * 0.55;
-      var veilSize = minDim * (1.15 + immersionIndex * 0.42);
-      ctx.drawImage(hazeSprite, cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = 0.08 + 0.20 * velvetMix;
-      ctx.drawImage(paletteSprites.velvet, cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
-      ctx.globalAlpha = 0.05 + 0.12 * Math.abs(eyeGazeYSmoothed - 0.5);
-      ctx.drawImage(peripheralSprite, cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
-      ctx.restore();
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 0.08 + immersionIndex * 0.28;
-      var vignetteSize = maxDim * 1.65;
-      ctx.drawImage(lensSprite, cx - vignetteSize / 2, cy - vignetteSize / 2, vignetteSize, vignetteSize);
-      ctx.restore();
-    }
-
-    var coreR = minDim * (0.027 - 0.010 * vortexFormation + 0.006 * cosmicCalm);
-    ctx.save(); ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = 0.38 + gazeStability * 0.42;
-    ctx.drawImage(gazeStability > 0.5 ? paletteSprites.indigo : paletteSprites.steel,
-      cx - coreR * 2.4, cy - coreR * 2.4, coreR * 4.8, coreR * 4.8);
-    ctx.globalAlpha = velvetMix * 0.48;
-    ctx.drawImage(paletteSprites.velvet, cx - coreR * 3.2, cy - coreR * 3.2, coreR * 6.4, coreR * 6.4);
-    ctx.globalAlpha = 0.30 + velvetMix * 0.40;
-    ctx.drawImage(paletteSprites.gold, cx - coreR * 0.75, cy - coreR * 0.75, coreR * 1.5, coreR * 1.5);
+    // One fixed warm-white fixation point, deliberately tiny and non-pulsing.
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(255,250,239,0.98)';
+    ctx.fillRect(screenCenterX - 1.15, screenCenterY - 1.15, 2.3, 2.3);
     ctx.restore();
-
-    ctx.fillStyle = 'rgba(255,252,244,0.68)';
-    ctx.fillRect(cx - 1.25, cy - 1.25, 2.5, 2.5);
 
     // Compact developer feedback: each biometric channel has its own visual zone.
     if (colorChannelStatus) {
