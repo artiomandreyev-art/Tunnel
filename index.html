@@ -1792,18 +1792,6 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       else if (immersionIndex >= 0.28) pName = 'II · Фиксация';
     }
 
-    // Единственная пространственная ось сцены: центральная точка фиксации взгляда.
-    // Кольца, частицы, глубинный свет и ядро используют одни координаты.
-    var screenCenterX = width * 0.5;
-    var screenCenterY = height * 0.5;
-    var fixationX = screenCenterX + (vanishingX - screenCenterX) * focalDepthScale;
-    var fixationY = screenCenterY + (vanishingY - screenCenterY) * focalDepthScale;
-    var cx = fixationX;
-    var cy = fixationY;
-    var minDim = Math.min(width, height);
-    var maxDim = Math.max(width, height);
-    var diagHalf = Math.sqrt(cx * cx + cy * cy);
-
     updateAudioState();
 
     // Скрытая глубина включается только после длительной устойчивой центральной фиксации.
@@ -1830,6 +1818,19 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var transitionFlash = Math.exp(-Math.pow((fixationFlowSeconds - 600) / 2.8, 2));
     var particleMotionScale = 1 - 0.78 * cosmicCalm;
     var focalDepthScale = 1 - 0.48 * vortexFormation + 0.38 * cosmicCalm;
+
+    // Calculate the fixation point only after the phase scale has been updated.
+    // Keeping this after the timing block prevents NaN coordinates on every frame.
+    var screenCenterX = width * 0.5;
+    var screenCenterY = height * 0.5;
+    var fixationX = screenCenterX + (vanishingX - screenCenterX) * focalDepthScale;
+    var fixationY = screenCenterY + (vanishingY - screenCenterY) * focalDepthScale;
+    var cx = fixationX;
+    var cy = fixationY;
+    var minDim = Math.min(width, height);
+    var maxDim = Math.max(width, height);
+    var diagHalf = Math.sqrt(cx * cx + cy * cy);
+
     var fixationConfidence = eyeTrackingActive && fixationFresh
       ? Math.max(0, Math.min(1, 0.28 + gazeStability * 0.72)) : 0;
     var tunnelTarget = fixationConfidence * Math.max(fixationFlowProgress, immersionIndex * 0.72);
