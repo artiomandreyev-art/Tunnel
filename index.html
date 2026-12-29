@@ -334,7 +334,7 @@
   var eyeGazeYSmoothed = 0.5;
   var blinkEventAt = 0;
   var lastBlinkRegisteredAt = -Infinity;
-  var blinkCooldown = 450;
+  var blinkCooldown = 1200;
   var vanishingX = 0, vanishingY = 0;
   var tunnelSpeed = 0.18;
   var tunnelSpeedTarget = 0.18;
@@ -514,7 +514,7 @@
     var words = [];
     var field = document.getElementById('inp-intention');
     if (field && field.value) {
-      field.value.split(/[\\n,;.!?]+/).forEach(function(v) { var s=v.trim(); if (s) words.push(s); });
+      field.value.split(/[\r\n,;.!?]+/).forEach(function(v) { var s=v.trim(); if (s) words.push(s); });
     }
     var presets = document.querySelectorAll('.preset-chip');
     for (var wi=0; wi<presets.length; wi++) {
@@ -618,35 +618,6 @@
       wakeLockObj = null;
     }
   }
-
-  document.addEventListener('visibilitychange', function() {
-    if (document.hidden) return;
-
-    if (keepAwakeActive && 'wakeLock' in navigator) {
-      navigator.wakeLock.request('screen').then(function(lock) {
-        wakeLockObj = lock;
-      }).catch(function() {});
-    }
-
-    if (audioEnabled && !isPaused && htmlAudio && htmlAudio.paused) {
-      var hp = htmlAudio.play();
-      if (hp && typeof hp.catch === 'function') hp.catch(function() {
-        setAudioButton('Звук: нажмите', false);
-      });
-    }
-    if (!isPaused && audioEnabled && audioCtx && audioCtx.state !== 'running') {
-      audioCtx.resume().then(function() {
-        if (audioCtx.state === 'running') {
-          setAudioButton('Звук: Вкл', true);
-          btnAudio.title = 'Звуковая система восстановлена.';
-        } else {
-          setAudioButton('Звук: восстановить', false);
-        }
-      }).catch(function() {
-        setAudioButton('Звук: восстановить', false);
-      });
-    }
-  });
 
   var audioEnabled = false;
   var audioCtx = null;
@@ -1078,10 +1049,29 @@
   function resumeAudioIfNeeded() { if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) audioCtx.resume().catch(function(){}); }
   ['touchstart','click'].forEach(function(ev){ document.addEventListener(ev,resumeAudioIfNeeded,{passive:true}); });
   document.addEventListener('visibilitychange', function(){
-    resumeAudioIfNeeded();
-    if (document.visibilityState === 'visible') requestScreenWakeLock();
-    for (var ri=0;ri<particles.length;ri++) particles[ri].resetPrev=true;
-    lastTime=performance.now(); lastFrameStart=0;
+    if (document.hidden) {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      cancelEyeInferenceSchedule();
+      return;
+    }
+    if (!isPaused) {
+      resumeAudioIfNeeded();
+      if (audioEnabled && htmlAudio && htmlAudio.paused) {
+        var hp = htmlAudio.play();
+        if (hp && typeof hp.catch === 'function') hp.catch(function(){ setAudioButton('Звук: нажмите', false); });
+      }
+      if (audioEnabled && audioCtx && audioCtx.state !== 'running') {
+        audioCtx.resume().then(function(){
+          if (audioCtx.state === 'running') setAudioButton('Звук: Вкл', true);
+        }).catch(function(){ setAudioButton('Звук: восстановить', false); });
+      }
+      if (keepAwakeActive) requestScreenWakeLock();
+      else if (audioEnabled) requestScreenWakeLock();
+      for (var ri=0;ri<particles.length;ri++) particles[ri].resetPrev=true;
+      lastTime=performance.now(); lastFrameStart=0;
+      if (!rafId) rafId = requestAnimationFrame(render);
+      scheduleEyeInference();
+    }
   });
   window.addEventListener('resize', resize, false);
   window.addEventListener('orientationchange', function(){ setTimeout(resize, 120); }, false);
@@ -1550,6 +1540,8 @@
       if (!lm) {
         eyeFace.textContent = 'Не найдено'; eyeGaze.textContent = '—'; eyeIris.textContent = '—';
         eyeAdaptation = 0.5;
+        currentOpenness = 0.15; gazeOffCenter = 1.0;
+        gazeSteerX = 0; gazeSteerY = 0; irisEnergy = 0;
         eyeGazePositionTarget = 0.5;
         eyeGazeYTarget = 0.5;
         eyeIrisSizeTarget = 0.28;
@@ -1814,8 +1806,7 @@
 
 
     var bioBlinkWasClosed = false;
-  var blinkCooldown = 450;
-  var lastBlinkRegisteredAt = 0;
+  var lastBlinkRegisteredAt = -Infinity;
   function processBioBlink(now, leftBlink, rightBlink) {
     var fullBlink = leftBlink > 0.5 && rightBlink > 0.5;
     if (fullBlink && !bioBlinkWasClosed) {
@@ -1824,6 +1815,10 @@
         blinkEventAt = now;
         blinkWaveAt = now; blinkWaveStrength = 1;
         eyeBlinkCount++;
+        if (cameraCalibrationDone && autoWordsEnabled) {
+          autoWordElapsed = 0;
+          updateIntentionText(nextAffirmationWord(), true);
+        }
       }
       bioBlinkWasClosed = true;
     } else if (
@@ -1987,7 +1982,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
     if (!isPaused) {
       simTime += dt;
-      if (cameraCalibrationDone && autoWordsEnabled && immersionIndex >= 0.50) {
+      if (cameraCalibrationDone && autoWordsEnabled && immersionIndex >= 0.50 && awayTimer < 2.8) {
         autoWordElapsed += dt;
         if (autoWordElapsed >= 8.5) {
           autoWordElapsed = 0;
@@ -2051,9 +2046,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var targetSpeed = MAX_SPEED * rampFactor * Math.pow(Math.max(0,Math.min(1.15,eyeOpenFactor)),1.3);
       currentSpeed += (targetSpeed-currentSpeed)*Math.min(1,0.018*timeScale);
     }
-    var adaptedFlowSpeed = cameraCalibrationDone ? currentSpeed : Math.max(0.025, Math.min(12.0,
-      biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase) * irisMotionFactor *
-      fixationSpeedBoost * postRampBoost * gazeDrive * eyeOpenFactor));
+    var adaptedFlowSpeed = cameraCalibrationDone
+      ? currentSpeed * (1.0 - sessionStage.exit)
+      : Math.max(0.025, Math.min(12.0,
+        biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase) * irisMotionFactor *
+        fixationSpeedBoost * postRampBoost * gazeDrive * eyeOpenFactor)) * (1.0 - sessionStage.exit);
 
     // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
     var colorTracking = eyeTrackingActive;
@@ -2231,18 +2228,38 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       cpx += cloud3.responseX; cpy += cloud3.responseY;
       crad *= cloud3.responseScale;
       var caAlpha=cloud3.alpha*(.24+cdepth*.85)*(.22+.78*nebulaCycleIntensity)*(1+irisImpulseStrength*.65)*cloud3.responseAlpha;
-      var nebulaSprite = nebulaSprites[nc % 3];
-      ctx.globalAlpha = Math.max(0.02, Math.min(0.42, caAlpha * 2.4));
-      ctx.drawImage(nebulaSprite, cpx-crad, cpy-crad, crad*2, crad*2);
+      if (cloudSelected && nebulaSprites.length >= 2) {
+        var shimmer = 0.5 + 0.5 * Math.sin(simTime * 1.15 + nc * 0.37);
+        var crossAlpha = Math.max(0.02, Math.min(0.42, caAlpha * 2.4));
+        ctx.globalAlpha = crossAlpha * (1.0 - shimmer);
+        ctx.drawImage(nebulaSprites[0], cpx-crad, cpy-crad, crad*2, crad*2);
+        ctx.globalAlpha = crossAlpha * shimmer;
+        ctx.drawImage(nebulaSprites[1], cpx-crad, cpy-crad, crad*2, crad*2);
+      } else {
+        var nebulaSprite = nebulaSprites[nc % 3];
+        ctx.globalAlpha = Math.max(0.02, Math.min(0.42, caAlpha * 2.4));
+        ctx.drawImage(nebulaSprite, cpx-crad, cpy-crad, crad*2, crad*2);
+      }
     }
     ctx.globalAlpha = 1;
+    ctx.restore();
+    // Virtual near-screen glass: a restrained indigo perimeter vignette.
+    // Drawn before particles so z<140 pop-out rays render visibly above the frame.
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = 'rgba(18, 12, 54, 0.72)';
+    ctx.lineWidth = Math.max(1.0, minDim * 0.0022);
+    ctx.shadowColor = 'rgba(38, 24, 104, 0.38)';
+    ctx.shadowBlur = Math.max(3, minDim * 0.012);
+    ctx.strokeRect(ctx.lineWidth * 1.5, ctx.lineWidth * 1.5,
+      safeW - ctx.lineWidth * 3, safeH - ctx.lineWidth * 3);
     ctx.restore();
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     var desiredCount = 1400;
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
-    var fov = minDim * 0.92;
+    // Use the single global fov established by resize() (minDim * 0.65).
     var maxTail = Math.min(420, streakLength);
     var colorBoost = irisDepthBoost * 0.30;
     for (var i = 0; i < particles.length; i++) {
@@ -2259,16 +2276,12 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         p.worldRadius = Math.hypot(p.x3d, p.y3d);
         p.z = 1000.0;
         p.resetPrev = true;
+        p.prevScreenX = NaN; p.prevScreenY = NaN;
         p.lastX = null; p.lastY = null;
       }
       var z = Math.max(2.0, p.z);
       var popOutFactor = z < 140.0 ? Math.pow((140.0-z)/140.0,2.0) : 0.0;
       var effectiveFov = fov * (1.0 + popOutFactor * 0.90);
-      var targetWorldRadius = effectiveRadius * (1000.0 / Math.max(1, fov)) * (0.98 + 0.12 * p.streamWeight);
-      p.worldRadius += (targetWorldRadius - p.worldRadius) * Math.min(1, safeDt * 2.0);
-      var pAngle = Math.atan2(p.y3d, p.x3d);
-      p.x3d = Math.cos(pAngle) * p.worldRadius;
-      p.y3d = Math.sin(pAngle) * p.worldRadius;
       var tailZ = Math.min(maxTail, Math.max(0.8, starFlightSpeed * 0.035));
       var prevZ = z + tailZ;
       var vortexAngle = 0.026 * (0.35 + (1 - Math.min(1, z / 1000))) * (stillnessDrive + 0.18);
@@ -2280,10 +2293,10 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var spiral = ridePhase*0.02618; // 1.5 degrees per normalized travel unit
       var curveX = vx*Math.cos(spiral)-vy*Math.sin(spiral);
       var curveY = vx*Math.sin(spiral)+vy*Math.cos(spiral);
-      var sx = (curveX / z) * effectiveFov + cx + axisX*(1-z/1100);
-      var sy = (curveY / z) * effectiveFov + cy + axisY*(1-z/1100);
-      var px = (curveX / prevZ) * fov + cx + axisX*(1-prevZ/1100);
-      var py = (curveY / prevZ) * fov + cy + axisY*(1-prevZ/1100);
+      var sx = (curveX / z) * effectiveFov + shellX + axisX*(1-z/1100);
+      var sy = (curveY / z) * effectiveFov + shellY + axisY*(1-z/1100);
+      var px = isFinite(p.prevScreenX) ? p.prevScreenX : sx;
+      var py = isFinite(p.prevScreenY) ? p.prevScreenY : sy;
       if (!isFinite(sx) || !isFinite(sy) || !isFinite(px) || !isFinite(py)) {
         particles[i] = createParticle(true);
         continue;
@@ -2311,23 +2324,34 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       else hue = 220 + (p.hue%55);
       if (sessionStage.exit > 0) hue = lerp(hue, 42, sessionStage.exit);
       if (irisDepthBoost > 0.02 && hue > 235) hue = Math.min(292, hue + irisDepthBoost * 10);
+      var hueShift = starSelected ? 22.0 * Math.sin(simTime * 1.35 + p.streamPhase) : 0.0;
+      hue = (hue + hueShift + 360) % 360;
       var sat = Math.min(92, p.sat + colorBoost * 30);
       var light = Math.min(100, p.lum + depth * 12);
       var insideNow = sx >= -50 && sx <= safeW+50 && sy >= -50 && sy <= safeH+50;
       var insidePrev = px >= -50 && px <= safeW+50 && py >= -50 && py <= safeH+50;
-      if (p.resetPrev) { p.lastX=sx; p.lastY=sy; p.resetPrev=false; continue; }
-      if (!insideNow && !insidePrev) continue;
+      if (p.resetPrev) {
+        p.prevScreenX = sx; p.prevScreenY = sy;
+        p.lastX = sx; p.lastY = sy; p.resetPrev = false;
+        continue;
+      }
+      if (!insideNow && !insidePrev) {
+        p.prevScreenX = sx; p.prevScreenY = sy;
+        continue;
+      }
       ctx.beginPath();
       ctx.moveTo(px, py);
       ctx.lineTo(sx, sy);
       ctx.strokeStyle = 'hsla(' + hue.toFixed(1) + ',' + sat.toFixed(0) + '%,' + light.toFixed(0) + '%,' + alpha.toFixed(3) + ')';
-      ctx.lineWidth = widthLine;
+      ctx.lineWidth = widthLine * (starSelected ? microPulse : 1.0);
       ctx.stroke();
       // Distant stars remain tiny pinpoints; fast/near stars become streaks.
       if (starFlightSpeed < 28 || depth < 0.035) {
+        var dotScale = starSelected ? microPulse : 1.0;
         ctx.fillStyle = 'rgba(225,240,255,' + Math.min(0.82, alpha * 0.72).toFixed(3) + ')';
-        ctx.fillRect(sx - 0.55, sy - 0.55, 1.1, 1.1);
+        ctx.fillRect(sx - 0.55*dotScale, sy - 0.55*dotScale, 1.1*dotScale, 1.1*dotScale);
       }
+      p.prevScreenX = sx; p.prevScreenY = sy;
     }
     ctx.restore();
 
@@ -2599,17 +2623,6 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
 
 
-
-  document.addEventListener('visibilitychange', function() {
-    if (document.hidden) {
-      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      cancelEyeInferenceSchedule();
-    } else if (!isPaused) {
-      lastTime = performance.now();
-      if (!rafId) rafId = requestAnimationFrame(render);
-      scheduleEyeInference();
-    }
-  });
 
   window.addEventListener('pagehide', stopEyeTracking);
 
