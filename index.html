@@ -442,6 +442,9 @@
     try { param.cancelScheduledValues(now); param.setTargetAtTime(value, now, tau || 0.32); } catch(e) {}
   }
   seedNebulaClouds();
+  (function seedStaticMicroStars(){
+    for (var si=0; si<250; si++) staticMicroStars.push({x:Math.random(),y:Math.random(),a:0.12+Math.random()*0.32,p:Math.random()*Math.PI*2,r:0.35+Math.random()*0.55});
+  })();
 
   function resumeSessionClock(now) {
     requestScreenWakeLock();
@@ -500,11 +503,14 @@
   var shellX = 0, shellY = 0, shellRadiusX = 24, shellRadiusY = 18, eyeRoll = 0;
   var baseShellRadius = 24, basePupilRadius = 7, flashPulse = 0;
   var lastBlinkImpulseAt = 0;
+  var deepFixationWordShown = false;
 
   var isPaused = false;
   var bgSpeed = 1.0;
   // Start with a visible field immediately; the adaptive renderer keeps a safe floor.
   var particleCount = 1400;
+  const MAX_SPEED = 5.2;
+  var staticMicroStars = [];
   var jndContrast = 0.20;
   var autoWordsEnabled = false, autoWordIndex = 0, autoWordElapsed = 0, manualIntention = '';
   var autoWordList = ['Спокойствие','Тишина','Равновесие','Расслабление','Внимание','Ясность','Осознанность','Сосредоточенность','Уверенность','Смелость','Решительность','Сила','Свобода','Развитие','Целостность','Гармония'];
@@ -618,6 +624,7 @@
       wakeLockObj = null;
     }
   }
+
 
   var audioEnabled = false;
   var audioCtx = null;
@@ -1047,32 +1054,24 @@
 
   function requestScreenWakeLock() { if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen').catch(function(){}); }
   function resumeAudioIfNeeded() { if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) audioCtx.resume().catch(function(){}); }
-  ['touchstart','click'].forEach(function(ev){ document.addEventListener(ev,resumeAudioIfNeeded,{passive:true}); });
-  document.addEventListener('visibilitychange', function(){
+  document.addEventListener('visibilitychange', function() {
     if (document.hidden) {
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      cancelEyeInferenceSchedule();
+      if (typeof cancelEyeInferenceSchedule === 'function') cancelEyeInferenceSchedule();
       return;
     }
-    if (!isPaused) {
-      resumeAudioIfNeeded();
-      if (audioEnabled && htmlAudio && htmlAudio.paused) {
-        var hp = htmlAudio.play();
-        if (hp && typeof hp.catch === 'function') hp.catch(function(){ setAudioButton('Звук: нажмите', false); });
-      }
-      if (audioEnabled && audioCtx && audioCtx.state !== 'running') {
-        audioCtx.resume().then(function(){
-          if (audioCtx.state === 'running') setAudioButton('Звук: Вкл', true);
-        }).catch(function(){ setAudioButton('Звук: восстановить', false); });
-      }
-      if (keepAwakeActive) requestScreenWakeLock();
-      else if (audioEnabled) requestScreenWakeLock();
-      for (var ri=0;ri<particles.length;ri++) particles[ri].resetPrev=true;
-      lastTime=performance.now(); lastFrameStart=0;
-      if (!rafId) rafId = requestAnimationFrame(render);
-      scheduleEyeInference();
+    resumeAudioIfNeeded();
+    if (keepAwakeActive) requestScreenWakeLock();
+    if (audioEnabled && !isPaused && htmlAudio && htmlAudio.paused) {
+      var playResult = htmlAudio.play();
+      if (playResult && typeof playResult.catch === 'function') playResult.catch(function(){ setAudioButton('Звук: нажмите', false); });
     }
+    for (var ri=0; ri<particles.length; ri++) { particles[ri].resetPrev = true; particles[ri].prevScreenX = null; particles[ri].prevScreenY = null; }
+    lastTime = performance.now(); lastFrameStart = 0;
+    if (!isPaused && !rafId) rafId = requestAnimationFrame(render);
+    if (eyeTrackingActive && typeof scheduleEyeInference === 'function') scheduleEyeInference();
   });
+  ['touchstart','click'].forEach(function(ev){ document.addEventListener(ev,resumeAudioIfNeeded,{passive:true}); });
   window.addEventListener('resize', resize, false);
   window.addEventListener('orientationchange', function(){ setTimeout(resize, 120); }, false);
   resize();
@@ -1083,17 +1082,22 @@
     // excluded at spawn; x/y stay fixed while z approaches the camera.
     var angle = Math.random() * Math.PI * 2;
     var z = randomZ ? (0.1 + Math.random() * 999.9) : 1000;
-    var minDimLocal = Math.max(1, Math.min(width || 428, height || 926));
-    var focalLocal = minDimLocal * 0.92;
-    var focalRadius = cloudRadius > 0 ? cloudRadius : minDimLocal * 0.11;
-    var radialWorld = focalRadius * (1000.0 / focalLocal) * (0.98 + Math.random() * 0.12);
+    var localShellX = Math.max(1, shellRadiusX || baseShellRadius || 24) * (1000.0 / Math.max(1, fov || Math.min(width || 428, height || 926) * 0.65));
+    var localShellY = Math.max(1, shellRadiusY || baseShellRadius || 24) * (1000.0 / Math.max(1, fov || Math.min(width || 428, height || 926) * 0.65));
+    var localScale = 0.98 + Math.random() * 0.10;
+    var localX = Math.cos(angle) * localShellX * localScale;
+    var localY = Math.sin(angle) * localShellY * localScale;
+    var localCos = Math.cos(eyeRoll || 0), localSin = Math.sin(eyeRoll || 0);
+    var radialX = localX * localCos - localY * localSin;
+    var radialY = localX * localSin + localY * localCos;
+    var radialWorld = Math.hypot(radialX, radialY);
     var palettePick = Math.random();
     var hue = palettePick < 0.34 ? 205 + Math.random() * 18 :
       (palettePick < 0.62 ? 188 + Math.random() * 16 :
       (palettePick < 0.84 ? 220 + Math.random() * 22 : 252 + Math.random() * 34));
     return {
-      x3d: Math.cos(angle) * radialWorld,
-      y3d: Math.sin(angle) * radialWorld,
+      x3d: radialX,
+      y3d: radialY,
       angle: angle,
       worldRadius: radialWorld,
       resetPrev: true,
@@ -1106,7 +1110,12 @@
       streamPhase: Math.random() * Math.PI * 2,
       streamWeight: 0.48 + Math.random() * 0.52,
       lastX: null,
-      lastY: null
+      lastY: null,
+      prevScreenX: null,
+      prevScreenY: null,
+      swirlAngle: 0,
+      responseHue: 0,
+      responseScale: 1
     };
   }
 
@@ -1368,6 +1377,7 @@
       pendingVideo.setAttribute('playsinline', '');
       pendingVideo.setAttribute('webkit-playsinline', '');
       pendingVideo.setAttribute('autoplay', '');
+      pendingVideo.playsInline = true;
       pendingVideo.muted = true;
       pendingVideo.autoplay = true;
       pendingVideo.srcObject = pendingStream;
@@ -1538,10 +1548,9 @@
       inferenceSuccessCount++;
       var lm = result && result.faceLandmarks && result.faceLandmarks[0];
       if (!lm) {
+        currentOpenness = 0.15; gazeOffCenter = 1.0; gazeSteerX = 0; gazeSteerY = 0; irisEnergy = 0;
         eyeFace.textContent = 'Не найдено'; eyeGaze.textContent = '—'; eyeIris.textContent = '—';
         eyeAdaptation = 0.5;
-        currentOpenness = 0.15; gazeOffCenter = 1.0;
-        gazeSteerX = 0; gazeSteerY = 0; irisEnergy = 0;
         eyeGazePositionTarget = 0.5;
         eyeGazeYTarget = 0.5;
         eyeIrisSizeTarget = 0.28;
@@ -1806,7 +1815,6 @@
 
 
     var bioBlinkWasClosed = false;
-  var lastBlinkRegisteredAt = -Infinity;
   function processBioBlink(now, leftBlink, rightBlink) {
     var fullBlink = leftBlink > 0.5 && rightBlink > 0.5;
     if (fullBlink && !bioBlinkWasClosed) {
@@ -1815,10 +1823,7 @@
         blinkEventAt = now;
         blinkWaveAt = now; blinkWaveStrength = 1;
         eyeBlinkCount++;
-        if (cameraCalibrationDone && autoWordsEnabled) {
-          autoWordElapsed = 0;
-          updateIntentionText(nextAffirmationWord(), true);
-        }
+        if (cameraCalibrationDone && awayTimer < 2.8) updateIntentionText(nextAffirmationWord(), true);
       }
       bioBlinkWasClosed = true;
     } else if (
@@ -1935,11 +1940,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var elapsed = getActiveSessionDuration(performance.now()) / 60000;
       var exitMix = smoothstep(14.25, 15, elapsed);
       var coreMix = smoothstep(7, 8, elapsed) * (1-smoothstep(12, 12.5, elapsed));
-      var MAX_SPEED = 14.5;
+      var effectiveAudioSpeed = currentSpeed * (1.0 - exitMix);
       var carrier = (104 - 12*gaze - 5*irisDepth - 3*depth) * (1-exitMix) + (110+8*exitMix)*exitMix;
-      var beat = 10.0 - (currentSpeed/MAX_SPEED)*5.5 + exitMix*6.0;
-      carrier *= (1.0-(currentSpeed/MAX_SPEED)*0.25+exitMix*0.20);
-      var tau = 0.32;
+      var beat = 10.0 - (effectiveAudioSpeed/MAX_SPEED)*2.2 + exitMix*6.0;
+      carrier *= (1.0-(effectiveAudioSpeed/MAX_SPEED)*0.12+exitMix*0.20);
+      var tau = 0.30;
       scheduleParam(filterNode.frequency, 520 + 620*nebulaCycleIntensity - 180*gaze + 140*exitMix, audioNow, tau);
       scheduleParam(filterNode.Q, 0.65 + 0.28*nebulaCycleIntensity, audioNow, tau);
       scheduleParam(audioBusGain.gain, 0.62 + 0.20*nebulaCycleIntensity - 0.08*exitMix, audioNow, tau);
@@ -2026,31 +2031,37 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var eyeOpenFactor = eyeTrackingActive && cameraCalibrationDone
       ? Math.max(0.0, Math.min(1.2, (currentOpenness - 0.14) / Math.max(baseOpenness - 0.14, 0.02)))
       : 1.0;
-    var rawSteerX = eyeTrackingActive && cameraCalibrationDone ? (eyeGazePositionSmoothed - 0.5) / 0.25 : 0;
-    var rawSteerY = eyeTrackingActive && cameraCalibrationDone ? (eyeGazeYSmoothed - 0.5) / 0.25 : 0;
-    gazeSteerX = Math.max(-1, Math.min(1, Math.abs(rawSteerX) < 0.03 ? 0 : rawSteerX * 1.8));
-    gazeSteerY = Math.max(-1, Math.min(1, Math.abs(rawSteerY) < 0.03 ? 0 : rawSteerY * 1.8));
+    var rawSteerX = eyeTrackingActive && cameraCalibrationDone ? (eyeGazePositionSmoothed - gazeBaselineX) * 4.2 : 0;
+    var rawSteerY = eyeTrackingActive && cameraCalibrationDone ? (eyeGazeYSmoothed - gazeBaselineY) * 4.2 : 0;
+    gazeSteerX = Math.max(-1, Math.min(1, rawSteerX));
+    gazeSteerY = Math.max(-1, Math.min(1, rawSteerY));
     gazeOffCenter = Math.hypot(rawSteerX, rawSteerY);
     irisEnergy = eyeTrackingActive && cameraCalibrationDone ? Math.max(-1, Math.min(1, (Math.abs(currentIrisRatio-baseIrisRatio)<0.0025 ? 0 : currentIrisRatio-baseIrisRatio)*12)) : 0;
-    var isLookingAtCenter = cameraCalibrationDone && gazeOffCenter < 0.22 && currentOpenness > 0.16;
+    var isLookingAtCenter = cameraCalibrationDone && (gazeOffCenter < 0.055) && (currentOpenness > 0.16);
     if (!eyeTrackingActive || !cameraCalibrationDone) { gazeOffCenter=1; gazeSteerX=0; gazeSteerY=0; irisEnergy=0; }
     if (!isLookingAtCenter) {
-      focusHoldTimer = 0; awayTimer += dt;
-      currentSpeed += (0-currentSpeed) * Math.min(1, 0.045*timeScale);
-      if (awayTimer >= 2.8) currentSpeed = 0;
+      awayTimer += dt;
+      focusHoldTimer = 0;
+      deepFixationWordShown = false;
+      currentSpeed = lerp(currentSpeed, 0.0, Math.min(1, 0.035 * timeScale));
+      if (awayTimer >= 5.0) currentSpeed = 0.0;
     } else {
-      if (awayTimer > 0.25) awayTimer = 0;
+      awayTimer = 0;
       focusHoldTimer += dt;
-      var rampFactor = Math.pow(Math.max(0,Math.min(1,focusHoldTimer/5)),1.6);
-      var MAX_SPEED = 14.5;
-      var targetSpeed = MAX_SPEED * rampFactor * Math.pow(Math.max(0,Math.min(1.15,eyeOpenFactor)),1.3);
-      currentSpeed += (targetSpeed-currentSpeed)*Math.min(1,0.018*timeScale);
+      if (focusHoldTimer >= 5.0 && !deepFixationWordShown && awayTimer < 2.8) {
+        deepFixationWordShown = true;
+        updateIntentionText(nextAffirmationWord(), true);
+      }
+      var ramp = Math.pow(Math.max(0, Math.min(1, focusHoldTimer / 5.0)), 1.6);
+      var shellOpenRatio = Math.max(0, Math.min(1.25, shellRadiusY / Math.max(baseShellRadius, 1.0)));
+      var targetSpeed = currentOpenness <= 0.16 ? 0.0 : MAX_SPEED * ramp * Math.pow(shellOpenRatio, 1.4);
+      currentSpeed += (targetSpeed-currentSpeed)*Math.min(1,0.035*timeScale);
     }
-    var adaptedFlowSpeed = cameraCalibrationDone
-      ? currentSpeed * (1.0 - sessionStage.exit)
-      : Math.max(0.025, Math.min(12.0,
-        biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase) * irisMotionFactor *
-        fixationSpeedBoost * postRampBoost * gazeDrive * eyeOpenFactor)) * (1.0 - sessionStage.exit);
+    var elapsedForExit = getActiveSessionDuration(perfNow) / 60000;
+    var exitMix = smoothstep(14.25, 15.0, elapsedForExit);
+    var effectiveCurrentSpeed = currentSpeed * (1.0 - exitMix);
+    var adaptedFlowSpeed = cameraCalibrationDone ? effectiveCurrentSpeed : Math.max(0.0, Math.min(MAX_SPEED,
+      biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase) * irisMotionFactor * fixationSpeedBoost * postRampBoost * gazeDrive * eyeOpenFactor));
 
     // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
     var colorTracking = eyeTrackingActive;
@@ -2155,14 +2166,14 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     cloudX = cx;
     cloudY = cy;
     cloudRadius = Math.max(8, minDim * 0.11);
-    var desiredShellX = cloudX + gazeSteerX * minDim * 0.12;
-    var desiredShellY = cloudY + gazeSteerY * minDim * 0.12;
+    var desiredShellX = cx + gazeSteerX * 14.0;
+    var desiredShellY = cy + gazeSteerY * 14.0;
     if (!shellX) { shellX=desiredShellX; shellY=desiredShellY; }
     shellX += (desiredShellX-shellX)*Math.min(1,0.18*timeScale);
     shellY += (desiredShellY-shellY)*Math.min(1,0.18*timeScale);
     var shellOpen = Math.max(0.15,Math.min(1.25,eyeOpenFactor));
-    shellRadiusX = baseShellRadius*(1+(1-Math.max(0.2,Math.min(1,eyeOpenFactor)))*0.28)*centerScale;
-    shellRadiusY = baseShellRadius*shellOpen*centerScale;
+    shellRadiusX = baseShellRadius * (1.0 + (1.0 - Math.max(0.2, Math.min(1.0, eyeOpenFactor))) * 0.28) * centerScale;
+    shellRadiusY = baseShellRadius * Math.max(0.15, Math.min(1.25, eyeOpenFactor)) * centerScale;
     var pupilRadius = basePupilRadius*Math.max(0.5,Math.min(1.8,1+irisEnergy*0.65))*centerScale;
     var pupilX = shellX + gazeSteerX*(shellRadiusX*0.22);
     var pupilY = shellY + gazeSteerY*(shellRadiusY*0.22);
@@ -2177,24 +2188,25 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var irisDepthBoost = Math.max(0, Math.min(1, irisRelativeChange / 0.15));
     var speedEase = 1 - Math.exp(-safeDt / 0.42);
     var highSpeedGate = smoothstep(0.55, 1.0, fixationFlowProgress) * vortexFlight;
-    var starSpeedTarget = (7 + adaptedFlowSpeed * 235) * (0.16 + 1.18 * stillnessDrive);
+    var starSpeedTarget = (2.5 + adaptedFlowSpeed * 38) * (0.16 + 0.78 * stillnessDrive);
     var epochSpeed = sessionStage.minutes < 3 ? 0.82 + 0.18*smoothstep(0,3,sessionStage.minutes) : (sessionStage.minutes < 7 ? 1.10 : (sessionStage.minutes < 12 ? 1.22 : (sessionStage.minutes < 14.25 ? 0.72 : 0.72*(1-sessionStage.exit))));
     starSpeedTarget *= epochSpeed;
-    starSpeedTarget *= 1 + highSpeedGate * 1.55;
-    starSpeedTarget *= 1 + Math.max(0, irisRelativeChange) * 1.8;
+    starSpeedTarget *= 1 + highSpeedGate * 0.28;
+    starSpeedTarget *= 1 + Math.max(0, irisRelativeChange) * 0.22;
+    starSpeedTarget = Math.min(12.0, starSpeedTarget);
     if (!fixationFresh) starSpeedTarget *= 0.28;
     starFlightSpeed += (starSpeedTarget - starFlightSpeed) * (1 - Math.exp(-safeDt / (0.20 + 0.22 * (1-stillnessDrive))));
-    var streakLength = Math.max(0.65, starFlightSpeed * (0.022 + 0.11 * stillnessDrive));
-    streakLength *= 1 + irisDepthBoost * 0.72;
+    var streakLength = Math.max(0.45, Math.min(72, starFlightSpeed * (0.018 + 0.045 * stillnessDrive)));
+    streakLength *= 1 + irisDepthBoost * 0.18;
 
     ctx.fillStyle = '#030108';
     ctx.fillRect(0, 0, width, height);
     // Drifting volumetric nebulae: soft gradient fields, never geometric tunnel rings.
     var nebulaAlpha = 0.10 + 0.34 * nebulaCycleIntensity;
     var nebulaDrift = simTime * 0.018;
-    var inspectCosmos = cameraCalibrationDone && (awayTimer > 1.5 || currentSpeed < 2.0);
-    var lookX = safeW * 0.5 + gazeSteerX * (safeW * 0.42);
-    var lookY = safeH * 0.5 + gazeSteerY * (safeH * 0.42);
+    var inspectCosmos = cameraCalibrationDone && awayTimer > 0.4;
+    var lookX = Math.max(0, Math.min(safeW, safeW * 0.5 + gazeSteerX * safeW * 0.48));
+    var lookY = Math.max(0, Math.min(safeH, safeH * 0.5 + gazeSteerY * safeH * 0.48));
     var microPulse = 1.0 + 0.11 * Math.sin(simTime * 2.4);
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
@@ -2210,56 +2222,60 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var caa=cp*.02618;
       var cxx=cloud3.x*Math.cos(caa)-cloud3.y*Math.sin(caa);
       var cyy=cloud3.x*Math.sin(caa)+cloud3.y*Math.cos(caa);
-      var cpx=(cxx/cz)*cfov+cx+cax*(1-cz/1100);
-      var cpy=(cyy/cz)*cfov+cy+cay*(1-cz/1100);
+      var cpx=(cxx/cz)*cfov+cx+cax*(1-cz/1100) - gazeSteerX * (cz >= 400 && cz <= 800 ? 48 : (cz < 400 ? 95 : 18));
+      var cpy=(cyy/cz)*cfov+cy+cay*(1-cz/1100) - gazeSteerY * (cz >= 400 && cz <= 800 ? 48 : (cz < 400 ? 95 : 18));
       var crad=Math.max(8,Math.min(minDim*.42,cloud3.radius*cfov/cz));
       var cdepth=Math.max(0,Math.min(1,1-cz/1000));
       var cloudDistance = Math.hypot(cpx-lookX, cpy-lookY);
-      var cloudSelected = inspectCosmos && cloudDistance < 160;
-      var responseTargetX = cloudSelected ? ((lookX-cpx) / Math.max(1,cloudDistance)) * 4.0 : 0;
-      var responseTargetY = cloudSelected ? ((lookY-cpy) / Math.max(1,cloudDistance)) * 4.0 : 0;
+      var cloudSelected = inspectCosmos && cloudDistance < 190;
+      var cloudAngle = Math.atan2(lookY-cpy, lookX-cpx);
+      var cloudOrbit = cloudSelected ? 0.025 * timeScale : 0;
+      cloud3.swirlAngle = (cloud3.swirlAngle || 0) + cloudOrbit;
+      var responseTargetX = cloudSelected ? ((lookX-cpx) / Math.max(1,cloudDistance)) * 8.0 + Math.cos(cloudAngle + Math.PI/2) * 1.8 : 0;
+      var responseTargetY = cloudSelected ? ((lookY-cpy) / Math.max(1,cloudDistance)) * 8.0 + Math.sin(cloudAngle + Math.PI/2) * 1.8 : 0;
       var responseEase = Math.min(1, 0.055 * timeScale);
       cloud3.responseX += (responseTargetX-cloud3.responseX)*responseEase;
       cloud3.responseY += (responseTargetY-cloud3.responseY)*responseEase;
-      var responseScaleTarget = cloudSelected ? microPulse : 1.0;
+      var responseScaleTarget = cloudSelected ? (1.0 + 0.16 * Math.sin(simTime * 3.0)) : 1.0;
       cloud3.responseScale += (responseScaleTarget-cloud3.responseScale)*responseEase;
-      var responseAlphaTarget = cloudSelected ? 1.22 : 1.0;
+      var responseAlphaTarget = cloudSelected ? 1.45 : 1.0;
       cloud3.responseAlpha += (responseAlphaTarget-cloud3.responseAlpha)*responseEase;
       cpx += cloud3.responseX; cpy += cloud3.responseY;
       crad *= cloud3.responseScale;
       var caAlpha=cloud3.alpha*(.24+cdepth*.85)*(.22+.78*nebulaCycleIntensity)*(1+irisImpulseStrength*.65)*cloud3.responseAlpha;
-      if (cloudSelected && nebulaSprites.length >= 2) {
-        var shimmer = 0.5 + 0.5 * Math.sin(simTime * 1.15 + nc * 0.37);
-        var crossAlpha = Math.max(0.02, Math.min(0.42, caAlpha * 2.4));
-        ctx.globalAlpha = crossAlpha * (1.0 - shimmer);
-        ctx.drawImage(nebulaSprites[0], cpx-crad, cpy-crad, crad*2, crad*2);
-        ctx.globalAlpha = crossAlpha * shimmer;
-        ctx.drawImage(nebulaSprites[1], cpx-crad, cpy-crad, crad*2, crad*2);
-      } else {
-        var nebulaSprite = nebulaSprites[nc % 3];
-        ctx.globalAlpha = Math.max(0.02, Math.min(0.42, caAlpha * 2.4));
-        ctx.drawImage(nebulaSprite, cpx-crad, cpy-crad, crad*2, crad*2);
-      }
+      var nebulaSpriteA = nebulaSprites[nc % 3];
+      var nebulaSpriteB = nebulaSprites[(nc + 1) % 3];
+      var blend = cloudSelected ? (0.5 + 0.5 * Math.sin(simTime * 0.72 + nc)) : 0.0;
+      ctx.globalAlpha = Math.max(0.01, Math.min(0.42, caAlpha * 2.4 * (1.0 - blend * 0.45)));
+      ctx.drawImage(nebulaSpriteA, cpx-crad, cpy-crad, crad*2, crad*2);
+      if (cloudSelected) { ctx.globalAlpha = Math.max(0.01, Math.min(0.34, caAlpha * 2.0 * blend)); ctx.drawImage(nebulaSpriteB, cpx-crad, cpy-crad, crad*2, crad*2); }
     }
     ctx.globalAlpha = 1;
     ctx.restore();
-    // Virtual near-screen glass: a restrained indigo perimeter vignette.
-    // Drawn before particles so z<140 pop-out rays render visibly above the frame.
+    // 250 cached-coordinate far-field micro-stars at z=1200 with shallow parallax.
+    ctx.save(); ctx.globalCompositeOperation = 'screen';
+    for (var fs=0; fs<staticMicroStars.length; fs++) {
+      var microStar = staticMicroStars[fs];
+      var twinkle = 0.55 + 0.45 * Math.sin(simTime * 0.8 + microStar.p);
+      ctx.globalAlpha = microStar.a * twinkle;
+      ctx.fillStyle = 'rgba(160,174,226,1)';
+      ctx.fillRect(microStar.x * safeW - gazeSteerX * 18, microStar.y * safeH - gazeSteerY * 18, microStar.r, microStar.r);
+    }
+    ctx.restore();
+    // Subtle dark-indigo virtual glass frame; foreground pop-out rays render above it on following frames.
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
-    ctx.strokeStyle = 'rgba(18, 12, 54, 0.72)';
-    ctx.lineWidth = Math.max(1.0, minDim * 0.0022);
-    ctx.shadowColor = 'rgba(38, 24, 104, 0.38)';
-    ctx.shadowBlur = Math.max(3, minDim * 0.012);
-    ctx.strokeRect(ctx.lineWidth * 1.5, ctx.lineWidth * 1.5,
-      safeW - ctx.lineWidth * 3, safeH - ctx.lineWidth * 3);
+    ctx.strokeStyle = 'rgba(24,18,58,0.46)'; ctx.lineWidth = Math.max(5, minDim * 0.012);
+    ctx.strokeRect(ctx.lineWidth * 0.5, ctx.lineWidth * 0.5, width - ctx.lineWidth, height - ctx.lineWidth);
+    ctx.strokeStyle = 'rgba(54,42,104,0.18)'; ctx.lineWidth = 1.2;
+    ctx.strokeRect(7, 7, Math.max(0,width-14), Math.max(0,height-14));
     ctx.restore();
+
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     var desiredCount = 1400;
     while (particles.length < desiredCount) particles.push(createParticle(true));
     while (particles.length > desiredCount) particles.pop();
-    // Use the single global fov established by resize() (minDim * 0.65).
     var maxTail = Math.min(420, streakLength);
     var colorBoost = irisDepthBoost * 0.30;
     for (var i = 0; i < particles.length; i++) {
@@ -2276,12 +2292,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         p.worldRadius = Math.hypot(p.x3d, p.y3d);
         p.z = 1000.0;
         p.resetPrev = true;
-        p.prevScreenX = NaN; p.prevScreenY = NaN;
         p.lastX = null; p.lastY = null;
       }
       var z = Math.max(2.0, p.z);
       var popOutFactor = z < 140.0 ? Math.pow((140.0-z)/140.0,2.0) : 0.0;
-      var effectiveFov = fov * (1.0 + popOutFactor * 0.90);
+      var effectiveFov = fov * (1.0 + popOutFactor * 0.75);
       var tailZ = Math.min(maxTail, Math.max(0.8, starFlightSpeed * 0.035));
       var prevZ = z + tailZ;
       var vortexAngle = 0.026 * (0.35 + (1 - Math.min(1, z / 1000))) * (stillnessDrive + 0.18);
@@ -2293,68 +2308,70 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var spiral = ridePhase*0.02618; // 1.5 degrees per normalized travel unit
       var curveX = vx*Math.cos(spiral)-vy*Math.sin(spiral);
       var curveY = vx*Math.sin(spiral)+vy*Math.cos(spiral);
-      var sx = (curveX / z) * effectiveFov + shellX + axisX*(1-z/1100);
-      var sy = (curveY / z) * effectiveFov + shellY + axisY*(1-z/1100);
-      var px = isFinite(p.prevScreenX) ? p.prevScreenX : sx;
-      var py = isFinite(p.prevScreenY) ? p.prevScreenY : sy;
+      var depthParallax = z < 140 ? 155 : (z < 400 ? 95 : (z <= 800 ? 48 : 18));
+      var sx = (curveX / z) * effectiveFov + shellX - gazeSteerX * depthParallax + axisX*(1-z/1100);
+      var sy = (curveY / z) * effectiveFov + shellY - gazeSteerY * depthParallax + axisY*(1-z/1100);
+      var px = (curveX / prevZ) * fov + shellX - gazeSteerX * depthParallax + axisX*(1-prevZ/1100);
+      var py = (curveY / prevZ) * fov + shellY - gazeSteerY * depthParallax + axisY*(1-prevZ/1100);
       if (!isFinite(sx) || !isFinite(sy) || !isFinite(px) || !isFinite(py)) {
-        particles[i] = createParticle(true);
+        particles[i] = createParticle(false);
+        particles[i].z = 1000.0;
+        particles[i].resetPrev = true;
         continue;
       }
       var depth = Math.max(0, Math.min(1, 1 - z / 1000));
       var starDistanceToLook = Math.hypot(sx-lookX, sy-lookY);
-      var starSelected = inspectCosmos && starDistanceToLook < 160;
-      var starResponseX = starSelected ? ((lookX-sx)/Math.max(1,starDistanceToLook))*3.5 : 0;
-      var starResponseY = starSelected ? ((lookY-sy)/Math.max(1,starDistanceToLook))*3.5 : 0;
-      if (p.microX === undefined) { p.microX=0; p.microY=0; }
+      var starSelected = inspectCosmos && starDistanceToLook < 190;
+      var starAngle = Math.atan2(lookY-sy, lookX-sx);
+      if (p.microX === undefined) { p.microX=0; p.microY=0; p.swirlAngle=0; p.responseHue=0; p.responseScale=1; }
+      if (starSelected) p.swirlAngle += 0.025 * timeScale;
+      var starResponseX = starSelected ? ((lookX-sx)/Math.max(1,starDistanceToLook))*8.0 + Math.cos(starAngle + Math.PI/2 + p.swirlAngle)*2.2 : 0;
+      var starResponseY = starSelected ? ((lookY-sy)/Math.max(1,starDistanceToLook))*8.0 + Math.sin(starAngle + Math.PI/2 + p.swirlAngle)*2.2 : 0;
       var starResponseEase = Math.min(1, 0.055*timeScale);
       p.microX += (starResponseX-p.microX)*starResponseEase;
       p.microY += (starResponseY-p.microY)*starResponseEase;
+      p.responseHue += ((starSelected ? 68 : 0) - p.responseHue) * starResponseEase;
+      p.responseScale += ((starSelected ? (1.0 + 0.16 * Math.sin(simTime * 3.0)) : 1.0) - p.responseScale) * starResponseEase;
       sx += p.microX; sy += p.microY;
       var nearBoost = 0.22 + depth * 1.25;
       var streamWave = 0.34 + 0.66 * (0.5 + 0.5 * Math.sin(p.streamPhase + p.z * 0.010));
-      var alpha = Math.min(0.90, p.baseAlpha * (0.075 + depth * 0.66) *
-        (0.58 + stillnessDrive * 0.62) * streamWave * p.streamWeight * (0.10 + 0.90 * nebulaCycleIntensity) * (1 + irisImpulseStrength * 0.38) * (starSelected ? 1.22 : 1.0));
-      var widthLine = Math.max(0.34, p.baseWidth * (0.38 + depth * 1.55) *
-        (0.48 + highSpeedGate * 1.05) * (0.72 + streamWave * 0.28));
+      var distanceFog = Math.max(0.18, Math.min(1.0, 1.0 - Math.max(0, z - 140) / 1300));
+      var alpha = Math.min(starSelected ? 0.78 : 0.58, p.baseAlpha * (0.055 + depth * 0.42) *
+        (0.52 + stillnessDrive * 0.38) * streamWave * p.streamWeight * (0.10 + 0.90 * nebulaCycleIntensity) * (1 + irisImpulseStrength * 0.18) * distanceFog * (starSelected ? 1.35 : 1.0));
+      var widthLine = Math.max(0.28, p.baseWidth * (0.34 + depth * 0.92) *
+        (0.48 + highSpeedGate * 0.42) * (0.72 + streamWave * 0.28)) * p.responseScale;
       var hue = p.hue;
       if (sessionStage.minutes < 3) hue = 34 + p.streamWeight*34 + p.hue*0.12;
       else if (sessionStage.minutes < 7) hue = 268 + (p.hue%34);
       else if (sessionStage.minutes < 12) hue = 278 + (p.hue%42);
       else hue = 220 + (p.hue%55);
       if (sessionStage.exit > 0) hue = lerp(hue, 42, sessionStage.exit);
+      hue = (hue + p.responseHue + 360) % 360;
       if (irisDepthBoost > 0.02 && hue > 235) hue = Math.min(292, hue + irisDepthBoost * 10);
-      var hueShift = starSelected ? 22.0 * Math.sin(simTime * 1.35 + p.streamPhase) : 0.0;
-      hue = (hue + hueShift + 360) % 360;
       var sat = Math.min(92, p.sat + colorBoost * 30);
-      var light = Math.min(100, p.lum + depth * 12);
+      var light = Math.min(78, p.lum * 0.72 + depth * 8);
       var insideNow = sx >= -50 && sx <= safeW+50 && sy >= -50 && sy <= safeH+50;
       var insidePrev = px >= -50 && px <= safeW+50 && py >= -50 && py <= safeH+50;
-      if (p.resetPrev) {
-        p.prevScreenX = sx; p.prevScreenY = sy;
-        p.lastX = sx; p.lastY = sy; p.resetPrev = false;
+      if (p.resetPrev || p.prevScreenX === null || p.prevScreenY === null) {
+        p.prevScreenX = sx; p.prevScreenY = sy; p.resetPrev = false;
         continue;
       }
-      if (!insideNow && !insidePrev) {
-        p.prevScreenX = sx; p.prevScreenY = sy;
-        continue;
-      }
+      px = p.prevScreenX; py = p.prevScreenY;
+      if (!insideNow && !insidePrev) { p.prevScreenX=sx; p.prevScreenY=sy; continue; }
       ctx.beginPath();
       ctx.moveTo(px, py);
       ctx.lineTo(sx, sy);
       ctx.strokeStyle = 'hsla(' + hue.toFixed(1) + ',' + sat.toFixed(0) + '%,' + light.toFixed(0) + '%,' + alpha.toFixed(3) + ')';
-      ctx.lineWidth = widthLine * (starSelected ? microPulse : 1.0);
+      ctx.lineWidth = widthLine;
       ctx.stroke();
       // Distant stars remain tiny pinpoints; fast/near stars become streaks.
       if (starFlightSpeed < 28 || depth < 0.035) {
-        var dotScale = starSelected ? microPulse : 1.0;
-        ctx.fillStyle = 'rgba(225,240,255,' + Math.min(0.82, alpha * 0.72).toFixed(3) + ')';
-        ctx.fillRect(sx - 0.55*dotScale, sy - 0.55*dotScale, 1.1*dotScale, 1.1*dotScale);
+        ctx.fillStyle = 'hsla(' + hue.toFixed(1) + ',' + Math.min(72,sat).toFixed(0) + '%,' + Math.min(76,light+5).toFixed(0) + '%,' + Math.min(0.42,alpha*0.72).toFixed(3) + ')';
+        ctx.fillRect(sx - 0.45, sy - 0.45, 0.9, 0.9);
       }
       p.prevScreenX = sx; p.prevScreenY = sy;
     }
     ctx.restore();
-
     // Eye-mirror: cached soft shell and pupil sprites follow calibrated gaze.
     // The textures are pre-rendered; no gradients or geometry are created per frame.
     if (focalGlowSprite && focalBodySprite && cameraCalibrationDone) {
@@ -2414,7 +2431,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var immersionSoftening =
         1.0 - 0.30 * smoothstep(0.50, 0.90, immersionIndex);
       var finalTextOpacity = jndContrast <= 0 ? 0 :
-        textFadeIn * textFadeOut * Math.max(0.35, biometricGate) * Math.max(0.35,jndContrast) * blinkSoftening * immersionSoftening * 0.48;
+        textFadeIn * textFadeOut * Math.max(0.35, biometricGate) * Math.max(0.35,jndContrast) * blinkSoftening * immersionSoftening * 0.48 * (awayTimer >= 2.8 ? 0.0 : 1.0);
       var textEase = 1.0 - Math.exp(-Math.max(0.001, dt) / 0.22);
       textOpacitySmoothed += (finalTextOpacity - textOpacitySmoothed) * textEase;
       paraLayer.style.opacity = textOpacitySmoothed.toFixed(4);
@@ -2620,6 +2637,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     e.stopPropagation();
     testAudioOutput();
   });
+
 
 
 
