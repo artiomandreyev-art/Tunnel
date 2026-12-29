@@ -1,2702 +1,840 @@
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#030108">
 <title>PORTA ABYSSI</title>
+
 <style>
-  * {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-    -webkit-user-select: none;
-    user-select: none;
-    -webkit-tap-highlight-color: transparent;
-  }
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
 
-  html, body {
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background-color: #03050B;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    color: #e6dfd3;
-    touch-action: none;
-  }
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #030108;
+  color: #e8e2fa;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+}
 
-  canvas#abyss-canvas {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    display: block;
-    z-index: 1;
-  }
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
 
-  /* PORTA ABYSSI: recessed spatial frame + low-light adaptive screen glow. */
-  body::after {
-    content: ""; position: fixed; inset: 10px; z-index: 2; pointer-events: none;
-    border: 1px solid rgba(175,150,230,0.075); border-radius: 22px;
-    box-shadow: inset 0 0 44px rgba(100,75,160,0.055), inset 0 0 130px rgba(12,8,28,0.28);
-    background: radial-gradient(ellipse at 50% 48%, rgba(185,135,255,var(--adaptive-glow,0)) 0%, rgba(185,135,255,0) 68%);
-    mix-blend-mode: screen;
-  }
+#interface {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  padding:
+    max(20px, env(safe-area-inset-top))
+    20px
+    max(20px, env(safe-area-inset-bottom));
+}
 
-  #parafoveal-layer {
-    position: fixed;
-    top: 53.5%;
-    left: 50%;
-    -webkit-transform: translate(-50%, 0);
-    transform: translate(-50%, 0);
-    width: 82%;
-    max-width: 520px;
-    text-align: center;
-    font-weight: 400;
-    line-height: 1.35;
-    letter-spacing: 0.03em;
-    color: #93A8C7;
-    text-shadow:
-      0 0 12px rgba(120,158,210,0.16),
-      0 0 26px rgba(85,116,176,0.10);
-    filter: blur(0.25px);
-    pointer-events: none;
-    opacity: 0;
-    z-index: 6;
-    padding: 18px 22px;
-    box-sizing: border-box;
-    border-radius: 50%;
-    background: radial-gradient(ellipse at 50% 48%, rgba(1,2,8,0.92) 0%, rgba(2,4,13,0.76) 48%, rgba(2,5,14,0.18) 76%, rgba(2,5,14,0) 100%);
-    text-shadow: 0 0 10px rgba(205,174,116,0.24), 0 0 24px rgba(89,116,220,0.18);
-    word-wrap: break-word;
-  }
+.header {
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 5px;
+  opacity: .7;
+}
 
-  #hud {
-    position: fixed;
-    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-    left: 50%;
-    -webkit-transform: translateX(-50%);
-    transform: translateX(-50%);
-    z-index: 20;
-    background: rgba(12, 9, 20, 0.92);
-    border: 1px solid rgba(82, 111, 155, 0.38);
-    border-radius: 18px;
-    padding: 14px 16px;
-    width: 92%;
-    max-width: 560px;
-    display: flex;
-    flex-direction: column;
-    gap: 11px;
-    opacity: 1;
-    transition: opacity 0.5s ease;
-  }
+#status {
+  text-align: center;
+  font-size: 10px;
+  margin-top: 9px;
+  letter-spacing: 2px;
+  color: #9c91c5;
+}
 
-  #hud.hidden {
-    opacity: 0;
-    pointer-events: none;
-  }
+#paraLayer {
+  position: absolute;
+  top: 76%;
+  left: 50%;
+  width: 85%;
+  transform: translateX(-50%);
+  text-align: center;
+  font-size: 17px;
+  letter-spacing: 1.5px;
+  color: rgba(235,225,255,.8);
+  opacity: 0;
+  transition: opacity .3s;
+  text-shadow: 0 0 20px #9d7dff;
+}
 
-  .hud-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
+#controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(25px, env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  pointer-events: auto;
+}
 
-  .btn-group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+button {
+  background: rgba(20,14,39,.75);
+  color: #ded4ff;
+  border: 1px solid rgba(165,135,255,.35);
+  border-radius: 30px;
+  padding: 12px 19px;
+  font-size: 12px;
+  letter-spacing: 1px;
+}
 
-  button {
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(82, 111, 155, 0.38);
-    color: #e6dfd3;
-    padding: 8px 11px;
-    border-radius: 9px;
-    font-size: 12px;
-    cursor: pointer;
-    touch-action: manipulation;
-  }
+#cameraPreview {
+  position: fixed;
+  width: 100px;
+  height: 75px;
+  right: 12px;
+  bottom: 80px;
+  opacity: 0;
+  pointer-events: none;
+}
 
-  button.active {
-    background: rgba(82, 111, 155, 0.28);
-    border-color: #8DC9E8;
-    color: #ffffff;
-  }
+#diag {
+  position: fixed;
+  top: 65px;
+  left: 12px;
+  color: rgba(190,180,220,.65);
+  font-size: 9px;
+  line-height: 1.8;
+  pointer-events: none;
+}
 
-  .phase-badge {
-    font-size: 11px;
-    color: #c8b896;
-    letter-spacing: 0.04em;
-  }
-
-  .intention-box {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding-top: 6px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-  }
-
-  .intention-input-row {
-    display: flex;
-    gap: 8px;
-  }
-
-  input[type="text"] {
-    -webkit-user-select: text;
-    user-select: text;
-    flex: 1;
-    background: rgba(0, 0, 0, 0.42);
-    border: 1px solid rgba(82, 111, 155, 0.35);
-    border-radius: 9px;
-    padding: 9px 11px;
-    color: #f4eee1;
-    font-size: 14px;
-    outline: none;
-  }
-
-  input[type="text"]::placeholder {
-    color: rgba(166, 155, 179, 0.55);
-  }
-
-  input[type="text"]:focus {
-    border-color: #d4af6a;
-  }
-
-  .presets-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .preset-chip {
-    background: rgba(156, 126, 184, 0.14);
-    border: 1px solid rgba(156, 126, 184, 0.28);
-    color: #c8bdd6;
-    padding: 5px 9px;
-    border-radius: 7px;
-    font-size: 11px;
-  }
-
-  .hud-main-controls { width: 100%; justify-content: space-between; }
-  .hud-main-controls button { flex: 1 1 0; min-width: 0; padding: 9px 7px; }
-  .intention-box[hidden] { display: none; }
-  #btn-camera.active { border-color: #8dc9e8; background: rgba(82,111,155,.28); }
-
-
-#pa-diagnostics-toggle{position:fixed;right:12px;bottom:12px;z-index:10020;border:1px solid rgba(180,205,255,.24);border-radius:20px;background:rgba(8,12,25,.58);color:rgba(225,235,255,.78);font:11px -apple-system,BlinkMacSystemFont,sans-serif;padding:7px 10px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
-#pa-diagnostics{position:fixed;right:12px;bottom:48px;z-index:10020;min-width:174px;padding:9px 11px;border:1px solid rgba(180,205,255,.18);border-radius:12px;background:rgba(5,9,20,.70);color:rgba(225,235,255,.88);font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.18)}
-#pa-diagnostics[hidden]{display:none}#pa-diagnostics .diag-row{display:flex;justify-content:space-between;gap:14px}#pa-diagnostics b{font-weight:600;color:#d9e7ff}
-
-
-    body, canvas { touch-action: none; overscroll-behavior: none; height: 100dvh; }
 </style>
 </head>
+
 <body>
 
-<canvas id="abyss-canvas"></canvas>
-<div id="parafoveal-layer"></div>
+<canvas id="scene"></canvas>
 
-<div id="hud">
-    <div id="pa-session-clock" aria-live="off" style="text-align:center;font-size:11px;letter-spacing:.14em;color:rgba(235,211,164,.82);padding:2px 0">СЕАНС 00:00 / 15:00 · ВХОД</div>
-  <div class="hud-row">
-    <div class="btn-group hud-main-controls">
-      <button id="btn-toggle" class="active">Пауза</button>
-      <button id="btn-audio">Звук: Выкл</button>
-      <button id="btn-camera">Камера: Выкл</button>
-      <button id="btn-words" aria-expanded="false">Слова</button>
-    </div>
-  </div>
-  <div class="intention-box" id="intention-box" hidden>
-    <label for="pa-affirmation-theme" style="font-size:11px;color:#aab8d2">Тема голосовых установок</label>
-    <select id="pa-affirmation-theme" style="background:#090d1a;color:#e6dfd3;border:1px solid rgba(82,111,155,.38);border-radius:8px;padding:8px;font-size:12px">
-      <option value="calm">Глубокий покой и снятие тревоги</option>
-      <option value="energy">Восстановление энергии</option>
-      <option value="clarity">Уверенность и ясность</option>
-      <option value="none">Без голосовых установок (только звук)</option>
-    </select>
-    <label for="pa-voice-file" style="font-size:11px;color:#aab8d2">Локальная аудиоустановка (.mp3 / .m4a / .wav)</label>
-    <input id="pa-voice-file" type="file" accept="audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav" style="font-size:11px;color:#c8bdd6">
-    <audio id="pa-voice-audio" preload="none" style="display:none"></audio>
-    <div class="intention-input-row">
-      <input id="inp-intention" type="text" maxlength="90" placeholder="Введите личную установку...">
-      <button id="btn-clear-int" title="Очистить">✕</button>
-    </div>
-    <div class="presets-row">
-      <button class="preset-chip" data-text="Я сохраняю спокойствие и ясность в любой ситуации">Спокойствие</button>
-      <button class="preset-chip" data-text="Я легко выбираю свободу и здоровье">Свобода от привычки</button>
-      <button class="preset-chip" data-text="Мой ум ясен, тело расслаблено, я управляю своим выбором">Самоконтроль</button>
-    </div>
-    <button id="btn-auto-words" aria-pressed="false">АВТОСЛОВА: ВЫКЛ</button>
-  </div>
-</div>
+<div id="interface">
+  <div class="header">PORTA ABYSSI</div>
+  <div id="status">ПРОСТРАНСТВО · ОЖИДАНИЕ</div>
 
-<button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
-<div id="pa-diagnostics" hidden aria-live="off">
-  <div class="diag-row"><span>FPS EMA</span><b id="pa-diag-fps">—</b></div>
-  <div class="diag-row"><span>Canvas EMA</span><b id="pa-diag-frame">—</b></div>
-  <div class="diag-row"><span>Frame delta ms</span><b id="pa-diag-delta">—</b></div>
-  <div class="diag-row"><span>Detect Duration</span><b id="pa-diag-detect">—</b></div>
-  <div class="diag-row"><span>Detect Start → End</span><b id="pa-diag-detect-range">—</b></div>
-  <div class="diag-row"><span>Main-thread block</span><b id="pa-diag-main-block">—</b></div>
-  <div class="diag-row"><span>Inference Interval</span><b id="pa-diag-inference-interval">—</b></div>
-  <div class="diag-row"><span>Frames OK / Skipped</span><b id="pa-diag-inference-counts">0 / 0</b></div>
-  <div class="diag-row"><span>Left Eye</span><b id="pa-diag-left-eye">—</b></div>
-  <div class="diag-row"><span>Right Eye</span><b id="pa-diag-right-eye">—</b></div>
-  <div class="diag-row"><span>Max Blink (3 s)</span><b id="pa-diag-max-blink">L — / R —</b></div>
-  <div class="diag-row"><span>Blink Count</span><b id="pa-diag-blinks">0</b></div>
-  <div class="diag-row"><span>Last Blink</span><b id="pa-diag-last-blink">—</b></div>
-  <div class="diag-row"><span>Tracking</span><b id="pa-diag-tracking">OFF</b></div>
-  <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
-  <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
-  <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
-  <button id="btn-audio-test" type="button" style="pointer-events:auto;margin-top:6px">Тест звука</button>
-  <div id="audio-diagnostic" role="status" aria-live="polite" style="font-size:11px;line-height:1.35;margin-top:6px;max-width:100%;overflow-wrap:anywhere">Диагностика аудио: ожидание теста</div>
-  <div class="diag-row"><span>Immersion</span><b id="pa-diag-immersion">0%</b></div>
-  <div class="diag-row"><span>Phase</span><b id="pa-diag-phase">PACING</b></div>
-  <div class="diag-row"><span>Gaze</span><b id="pa-diag-gaze">0%</b></div>
-  <div class="diag-row"><span>Bio state</span><b id="pa-diag-bio">—</b></div>
+  <div id="diag">
+    FPS: <span id="fps">--</span><br>
+    PARTICLES: <span id="particleCount">0</span><br>
+    TUNNEL: <span id="tunnel">0</span><br>
+    TRACKING: <span id="tracking">OFF</span>
+  </div>
+
+  <div id="paraLayer">Глубокий покой</div>
+
+  <video id="cameraPreview" autoplay muted playsinline></video>
+
+  <div id="controls">
+    <button id="startButton">ВОЙТИ</button>
+    <button id="cameraButton">КАМЕРА</button>
+    <button id="pauseButton">ПАУЗА</button>
+  </div>
 </div>
 
 <script>
-(function() {
-  var canvas = document.getElementById('abyss-canvas');
-  var ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
-  var paraLayer = document.getElementById('parafoveal-layer');
+"use strict";
 
-  var hud = document.getElementById('hud');
-  var btnToggle = document.getElementById('btn-toggle');
-  var diagToggle = document.getElementById('pa-diagnostics-toggle');
-  var diagPanel = document.getElementById('pa-diagnostics');
-  var diagFps = document.getElementById('pa-diag-fps');
-  var diagFrame = document.getElementById('pa-diag-frame');
-  var diagDelta = document.getElementById('pa-diag-delta');
-  var diagDetect = document.getElementById('pa-diag-detect');
-  var diagDetectRange = document.getElementById('pa-diag-detect-range');
-  var diagMainBlock = document.getElementById('pa-diag-main-block');
-  var diagInferenceInterval = document.getElementById('pa-diag-inference-interval');
-  var diagInferenceCounts = document.getElementById('pa-diag-inference-counts');
-  var diagLeftEye = document.getElementById('pa-diag-left-eye');
-  var diagRightEye = document.getElementById('pa-diag-right-eye');
-  var diagMaxBlink = document.getElementById('pa-diag-max-blink');
-  var diagBlinks = document.getElementById('pa-diag-blinks');
-  var diagLastBlink = document.getElementById('pa-diag-last-blink');
-  var diagTracking = document.getElementById('pa-diag-tracking');
-  var diagDelegate = document.getElementById('pa-diag-delegate');
-  var diagQuality = document.getElementById('pa-diag-quality');
-  var diagAudio = document.getElementById('pa-diag-audio');
-  var diagImmersion = document.getElementById('pa-diag-immersion');
-  // Pupil diameter is intentionally not estimated from the front RGB camera.
-  var btnAudio = document.getElementById('btn-audio');
-  var btnAudioTest = document.getElementById('btn-audio-test');
-  var btnCamera = document.getElementById('btn-camera');
-  var btnWords = document.getElementById('btn-words');
-  var intentionBox = document.getElementById('intention-box');
-  var eyePanel = { classList: { add: function() {} } };
-  var eyeStatus = null;
-  var eyeFace = { textContent: '' };
-  var eyeGaze = { textContent: '' };
-  var eyeBlink = { textContent: '' };
-  var eyeIris = { textContent: '' };
-  var colorChannelStatus = null;
-  var eyeCameraStream = null;
-  var eyeVideo = null;
-  var faceLandmarker = null;
-  // Off-main-thread inference keeps the visual rAF loop independent from MediaPipe.
-  var visionWorker = null;
-  var visionWorkerReady = false;
-  var visionWorkerInitPromise = null;
-  var visionWorkerFrameSeq = 0;
-  var visionWorkerPending = Object.create(null);
-  var visionWorkerBlobUrl = null;
-  var eyeTrackingActive = false;
-  var eyeModelLoading = false;
-  var cameraSessionToken = 0;
-  var isCameraDesired = false;
-  var activeDelegate = '—';
-  var lastDetectMs = 0;
-  var eyeLastInference = 0;
-  var eyeLastBlink = false;
-  var eyeBlinkCount = 0;
-  var eyeBlinkWindowStart = 0;
-  var eyeBlinkTimestamps = [];
-  var eyeClosureStartedAt = 0;
-  var blinkRelaxation = 0.5;
-  var faceCalm = 0.5;
-  var gazeStability = 0.5;
-  var immersionIndex = 0;
-  var immersionDisplay = document.getElementById('eye-immersion');
-  var eyeGazeHistory = [];
-  var eyeAdaptation = 0;
-  var eyeAdaptationEnabled = false;
-  var eyeAdaptationSmoothed = 0.5;
-  // Сглаженные визуальные сигналы для цветовой адаптации сцены.
-  var eyeGazePositionTarget = 0.5;
-  var eyeGazePositionSmoothed = 0.5;
-  var eyeGazeYTarget = 0.5;
-  var eyeGazeYSmoothed = 0.5;
-  var blinkEventAt = 0;
-  var lastBlinkRegisteredAt = -Infinity;
-  var blinkCooldown = 450;
-  var vanishingX = 0, vanishingY = 0;
-  var tunnelSpeed = 0.18;
-  var tunnelSpeedTarget = 0.18;
-  var currentTunnelSpeed = 0.18;
-  var tunnelTravel = 0;
-  var tunnelStep = 0;
-  var paletteSprites = null;
-  var colorMix = { core:0, rings:0, peripheral:0, velvet:0, gold:0 };
-  var eyeIrisSizeTarget = 0.28;
-  var eyeIrisSizeSmoothed = 0.28;
-  var eyeStableSince = 0;
-  // Brief blinks must not reset a sustained fixation; only a sustained loss of gaze does.
-  var eyeStableLastSeenAt = 0;
-  // MediaPipe FaceLandmarker exposes iris landmarks, not a calibrated pupil diameter.
-  // This is a relative iris-size proxy and is deliberately treated as a subtle motion cue.
-  var irisProxyBaseline = null;
-  var irisProxyDeltaSmoothed = 0;
-  var tunnelStrength = 0;
-  // Continuous fixation progression: a five-minute ramp, then a sustained high-flow state.
-  var fixationFlowSeconds = 0;
-  var fixationFlowProgress = 0;
-  var fixationFlowLostAt = 0;
-  var gazeHuePhase = 0;
-  // BioStateTracker / SessionDirector: inference stays in the existing MediaPipe
-  // callback; render() only consumes smoothed, low-cost state.
-  var bioGazeSamples = [];
-  var bioBlinkTimes = [];
-  var bioBlinkStart = 0;
-  var bioBlinkRelax = 0.5;
-  var bioPhase = 'PACING';
-  var bioPhaseTarget = 'PACING';
-  var sessionStartAt = 0;
-  var activeSessionDuration = 0;
-  var sessionResumeAt = 0;
-  var sessionClockStarted = false;
-  var minPhaseHoldMs = 15000;
-  var phaseChangedAt = 0;
-  // 15-minute session director. Active-time clock pauses with the existing pause control.
-  var SESSION_LENGTH_MS = 900000;
-  var sessionProgress = 0;
-  var sessionEpoch = 'ВХОД';
-  var sessionClockNode = document.getElementById('pa-session-clock');
-  // Camera calibration: robust medians over the first three seconds of valid samples.
-  var cameraCalibrationStartedAt = 0;
-  var cameraCalibrationSamples = [];
-  var cameraCalibrationDone = false;
-  // Shared eye calibration values consumed by render(); defaults remain safe until
-  // the existing three-second MediaPipe calibration has enough valid samples.
-  var baseOpenness = 0.28, baseIrisRatio = 0.04;
-  var currentOpenness = 0.15, currentIrisRatio = 0.04;
-  var gazeBaselineX = 0.5, gazeBaselineY = 0.5, irisBaselineCalibrated = 0.28;
-  // Existing focal cloud anchor exported to the 3D particle projection.
-  var cloudX = 0, cloudY = 0, cloudRadius = 0, centerScale = 1;
-  var gazeNoiseX = 0, gazeNoiseY = 0, irisNoise = 0;
-  var gazeRawPrevX = null, gazeRawPrevY = null, irisRawPrev = null;
-  var irisSceneCompensation = 1;
-  var gazeMicroGain = 4.5;
-  // Moving 3D gas volumes, distinct from the existing particle population.
-  var nebulaClouds = [];
-  var blinkWaveStrength = 0;
-  var blinkWaveAt = 0;
-  var gazePanSmoothed = 0;
-  var planetInertia = 20;
-  var planetDepthState = 0;
+/* =========================================
+   PORTA ABYSSI — CORE ENGINE
+========================================= */
 
+const canvas = document.getElementById("scene");
+const ctx = canvas.getContext("2d", {
+  alpha: false,
+  desynchronized: true
+});
 
-  function medianValue(values) {
-    if (!values.length) return 0;
-    var a = values.slice().sort(function(x,y){return x-y;});
-    var m = Math.floor(a.length/2);
-    return a.length % 2 ? a[m] : (a[m-1]+a[m])*0.5;
-  }
-  function updateSessionDirector(dt, now) {
-    var elapsed = Math.max(0, getActiveSessionDuration(now));
-    sessionProgress = Math.max(0, Math.min(1, elapsed / SESSION_LENGTH_MS));
-    var mins = elapsed / 60000;
-    if (mins < 3) sessionEpoch = 'ВХОД';
-    else if (mins < 7) sessionEpoch = 'ПУРПУРНАЯ ТУМАННОСТЬ';
-    else if (mins < 12) sessionEpoch = 'ГЛУБОКОЕ ЯДРО';
-    else if (mins < 14.25) sessionEpoch = 'КРИСТАЛЛИЗАЦИЯ';
-    else sessionEpoch = 'МЯГКИЙ ВЫХОД';
-    if (sessionClockNode) {
-      var left = Math.max(0, Math.ceil((SESSION_LENGTH_MS-elapsed)/1000));
-      sessionClockNode.textContent = 'СЕАНС ' + formatTime(elapsed/1000) + ' / 15:00 · ' + sessionEpoch;
-      sessionClockNode.style.color = mins >= 14.25 ? 'rgba(255,225,174,.96)' : 'rgba(235,211,164,.82)';
-      sessionClockNode.setAttribute('aria-label', 'Прошло ' + formatTime(elapsed/1000) + ', осталось ' + formatTime(left));
-    }
-    var exit = smoothstep(14.25, 15, mins);
-    var epochTint = mins < 3 ? 0 : (mins < 7 ? 1 : (mins < 12 ? 2 : 3));
-    return {elapsed:elapsed, minutes:mins, exit:exit, epoch:epochTint};
-  }
-  function seedNebulaClouds() {
-    if (nebulaClouds.length) return;
-    var colors = [[119,55,190],[155,45,177],[56,76,190],[211,48,150],[231,170,91],[94,64,174]];
-    for (var n=0;n<30;n++) {
-      var c=colors[n%colors.length];
-      var a=Math.random()*Math.PI*2, r=90+Math.random()*420;
-      nebulaClouds.push({x:Math.cos(a)*r,y:Math.sin(a)*r,z:80+Math.random()*900,
-        radius:34+Math.random()*95, color:c, alpha:.035+Math.random()*.075,
-        drift:Math.random()*Math.PI*2, twist:(Math.random()-.5)*.035, responseX:0, responseY:0, responseScale:1, responseAlpha:1});
-    }
-  }
-  function scheduleParam(param, value, now, tau) {
-    if (!param) return;
-    try { param.cancelScheduledValues(now); param.setTargetAtTime(value, now, tau || 0.32); } catch(e) {}
-  }
-  seedNebulaClouds();
+const fpsDisplay = document.getElementById("fps");
+const particleDisplay = document.getElementById("particleCount");
+const tunnelDisplay = document.getElementById("tunnel");
+const trackingDisplay = document.getElementById("tracking");
+const statusDisplay = document.getElementById("status");
+const paraLayer = document.getElementById("paraLayer");
+const video = document.getElementById("cameraPreview");
 
-  function resumeSessionClock(now) {
-    requestScreenWakeLock();
-    if (now === undefined) now = performance.now();
-    if (!sessionClockStarted) {
-      sessionClockStarted = true;
-      sessionStartAt = now;
-      activeSessionDuration = 0;
-    }
-    if (!sessionResumeAt) sessionResumeAt = now;
-  }
-  function pauseSessionClock(now) {
-    if (now === undefined) now = performance.now();
-    if (sessionResumeAt) {
-      activeSessionDuration += now - sessionResumeAt;
-      sessionResumeAt = 0;
-    }
-  }
-  function getActiveSessionDuration(now) {
-    if (now === undefined) now = performance.now();
-    return activeSessionDuration + (sessionResumeAt ? now - sessionResumeAt : 0);
-  }
-  var FIXATION_ENTER = 0.75;
-  var FIXATION_EXIT = 0.69;
-  var DEEPENING_ENTER = 0.71;
-  var DEEPENING_EXIT = 0.59;
-  function canChangePhase(now) { return now - phaseChangedAt >= minPhaseHoldMs; }
-  function changePhase(nextPhase, now) {
-    if (nextPhase === bioPhase) return;
-    if (!canChangePhase(now)) return;
-    bioPhase = nextPhase;
-    phaseChangedAt = now;
-  }
-  var bioLastVoiceAt = 0;
-  var bioVoiceBusy = false;
-  var bioBreathPhase = 0;
-  var bioFog = 0;
-  var bioFlightEase = 0;
-  var bioReorient = 0;
-  var paVoiceFileUrl = null;
-  var paVoiceElement = null;
+let width = 0;
+let height = 0;
+let dpr = 1;
 
+let running = false;
+let paused = false;
+let rafId = 0;
 
-  var audioDiagnostic = document.getElementById('audio-diagnostic');
-  function showAudioDiagnostic(message) { if (audioDiagnostic) audioDiagnostic.textContent = message; }
-  var btnClearInt = document.getElementById('btn-clear-int');
+let lastTime = 0;
+let simTime = 0;
+let fpsEMA = 60;
 
-  var inpIntention = document.getElementById('inp-intention');
+let currentSpeed = 0;
+let targetSpeed = 0.62;
+let tunnelTravel = 0;
+let focusHoldTimer = 0;
 
-  var width = 0;
-  var height = 0;
-  var dpr = 1;
-  var safeW = 1, safeH = 1, fov = 1;
-  var currentSpeed = 0, focusHoldTimer = 0, awayTimer = 0;
-  var gazeSteerX = 0, gazeSteerY = 0, gazeOffCenter = 1, irisEnergy = 0;
-  var shellX = 0, shellY = 0, shellRadiusX = 24, shellRadiusY = 18, eyeRoll = 0;
-  var baseShellRadius = 24, basePupilRadius = 7, flashPulse = 0;
-  var lastBlinkImpulseAt = 0;
+let gazeX = 0;
+let gazeY = 0;
+let gazeTargetX = 0;
+let gazeTargetY = 0;
 
-  var isPaused = false;
-  var bgSpeed = 1.0;
-  // Start with a visible field immediately; the adaptive renderer keeps a safe floor.
-  var particleCount = 1400;
-  var jndContrast = 0.20;
-  var autoWordsEnabled = false, autoWordIndex = 0, autoWordElapsed = 0, manualIntention = '';
-  var autoWordList = ['Спокойствие','Тишина','Равновесие','Расслабление','Внимание','Ясность','Осознанность','Сосредоточенность','Уверенность','Смелость','Решительность','Сила','Свобода','Развитие','Целостность','Гармония'];
-  var wordBag = [];
-  var lastShownWord = '';
-  function collectAffirmationWords() {
-    var words = [];
-    var field = document.getElementById('inp-intention');
-    if (field && field.value) {
-      field.value.split(/[\\n,;.!?]+/).forEach(function(v) { var s=v.trim(); if (s) words.push(s); });
-    }
-    var presets = document.querySelectorAll('.preset-chip');
-    for (var wi=0; wi<presets.length; wi++) {
-      var presetText = (presets[wi].getAttribute('data-text') || presets[wi].textContent || '').trim();
-      if (presetText && words.indexOf(presetText) < 0) words.push(presetText);
-    }
-    if (!words.length) words = ['Глубокий покой','Ясность и лёгкость','Свобода внутри'];
-    return words;
-  }
-  function nextAffirmationWord() {
-    if (!wordBag.length) {
-      wordBag = collectAffirmationWords().slice();
-      for (var wi=wordBag.length-1; wi>0; wi--) {
-        var wj=Math.floor(Math.random()*(wi+1));
-        var wt=wordBag[wi]; wordBag[wi]=wordBag[wj]; wordBag[wj]=wt;
-      }
-      if (wordBag.length > 1 && wordBag[wordBag.length-1] === lastShownWord) {
-        var swapIndex = wordBag.findIndex(function(v){ return v !== lastShownWord; });
-        if (swapIndex >= 0) {
-          var swap=wordBag[swapIndex]; wordBag[swapIndex]=wordBag[wordBag.length-1]; wordBag[wordBag.length-1]=swap;
-        }
-      }
-    }
-    var next = wordBag.pop() || 'Глубокий покой';
-    lastShownWord = next;
-    return next;
-  }
-  var customFontSize = 18;
-  var soundLevel = 0.75;
-  var userIntention = '';
-  var intentionSetTime = 0;
-  var textOpacitySmoothed = 0;
+let trackingActive = false;
+let cameraStream = null;
 
-  var particles = [];
-  var planetScaleSmoothed = 4.2;
-  var starCenterX = 0, starCenterY = 0, starFlightSpeed = 8;
-  var simTime = 0;
-  var lastTime = performance.now();
-  var rafId = 0;
-  var eyeInferenceTimer = 0;
-  var eyeCaptureMethod = '—';
-  var isInferencing = false;
-  var inferenceStartedAt = 0;
-  var lastDetectStartedAt = 0;
-  var lastDetectEndedAt = 0;
-  var inferenceLastStartedAt = 0;
-  var inferenceIntervalMs = 0;
-  var inferenceSuccessCount = 0;
-  var inferenceSkippedCount = 0;
-  var lastPresentedFrameCount = 0;
-  var inferenceLongTaskMs = 0;
-  var inferenceObserver = null;
-  if (typeof PerformanceObserver !== 'undefined') {
-    try {
-      inferenceObserver = new PerformanceObserver(function(list) {
-        list.getEntries().forEach(function(entry) { inferenceLongTaskMs += entry.duration || 0; });
-      });
-      inferenceObserver.observe({ entryTypes: ['longtask'] });
-    } catch (observerError) { inferenceObserver = null; }
-  }
-  var leftEyeOpenDiag = null;
-  var rightEyeOpenDiag = null;
-  var bioBlinkPeakSamples = [];
-  var blinkArmed = true;
-  var lastVideoTime = -1;
-  var qualityScale = 1;
-  var qualityLevel = 0; // 0 HIGH, 1 MEDIUM, 2 LOW, 3 EMERGENCY
-  var qualityNames = ['HIGH', 'MEDIUM', 'LOW', 'EMERGENCY'];
-  var qualityScales = [1, 0.70, 0.40, 0.12];
-  var frameAvgMs = 16.7;
-  var frameSamples = [];
-  var slowFrameStreak = 0;
-  var lowFpsSince = 0;
-  var recoverySince = 0;
-  var lastQualityUpdate = 0;
-  var frameRenderMs = 0;
-  var renderMsEma = null;
-  var frameDeltaMsEma = null;
-  var lastFrameStart = 0;
-  var gradientCache = { bg: null, depth: null, halo: null, core: null };
-  var audioSuspendTimer = 0;
-  var hideTimer = null;
+const MAX_SPEED = 5.4;
+const AMBIENT_SPEED = 0.62;
+const PARTICLE_LIMIT = 1400;
 
-  var wakeLockObj = null;
-  var keepAwakeActive = false;
+let qualityScale = 1;
 
-  function enableWakeLock() {
-    keepAwakeActive = true;
-    if ('wakeLock' in navigator && navigator.wakeLock) {
-      navigator.wakeLock.request('screen').then(function(lock) {
-        if (!keepAwakeActive) { try { lock.release(); } catch(e) {} return; }
-        wakeLockObj = lock;
-      }).catch(function() {});
-    }
-  }
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  width = window.innerWidth;
+  height = window.innerHeight;
 
-  function disableWakeLock() {
-    keepAwakeActive = false;
-    if (wakeLockObj) {
-      try { wakeLockObj.release(); } catch (e) {}
-      wakeLockObj = null;
-    }
-  }
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
 
-  document.addEventListener('visibilitychange', function() {
-    if (document.hidden) return;
+  canvas.style.width = width + "px";
+  canvas.style.height = height + "px";
 
-    if (keepAwakeActive && 'wakeLock' in navigator) {
-      navigator.wakeLock.request('screen').then(function(lock) {
-        wakeLockObj = lock;
-      }).catch(function() {});
-    }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
 
-    if (audioEnabled && !isPaused && htmlAudio && htmlAudio.paused) {
-      var hp = htmlAudio.play();
-      if (hp && typeof hp.catch === 'function') hp.catch(function() {
-        setAudioButton('Звук: нажмите', false);
-      });
-    }
-    if (!isPaused && audioEnabled && audioCtx && audioCtx.state !== 'running') {
-      audioCtx.resume().then(function() {
-        if (audioCtx.state === 'running') {
-          setAudioButton('Звук: Вкл', true);
-          btnAudio.title = 'Звуковая система восстановлена.';
-        } else {
-          setAudioButton('Звук: восстановить', false);
-        }
-      }).catch(function() {
-        setAudioButton('Звук: восстановить', false);
-      });
-    }
-  });
+window.addEventListener("resize", resize);
+resize();
 
-  var audioEnabled = false;
-  var audioCtx = null;
-  var audioMode = 'WEB';
-  var masterGain = null;
-  var filterNode = null;
-  var stereoPannerNode = null;
-  var audioBusGain = null;
-  var noiseSource = null;
-  var noiseGain = null;
-  var osc2 = null;
-  var bioOscL = null;
-  var bioHarmGain = null;
-  var nebulaCycleIntensity = 1;
-  var irisImpulseAt = 0;
-  var irisImpulseStrength = 0;
-  var audioBuildFailed = false;
-  // Single-file HTMLAudio fallback for WebViews that do not expose Web Audio.
-  // Embedded MP3 loop (about five minutes) minimizes short loop-boundary gaps in restrictive WebViews.
-  var htmlAudio = null;
-  var htmlAudioReady = false;
-  const HTML_MAIN_MP3 = "PASTE_MAIN_MP3_HERE";
-  const HTML_TEST_MP3 = "PASTE_TEST_MP3_HERE";
+/* =========================================
+   PARTICLE ENGINE
+========================================= */
 
-  function ensureHtmlAudio() {
-    if (htmlAudio) return true;
-    try {
-      htmlAudio = new Audio(HTML_MAIN_MP3);
-      htmlAudio.loop = true;
-      htmlAudio.preload = 'auto';
-      htmlAudio.volume = 0.55 * soundLevel;
-      // Safety restart for WebViews that fail to honor the native loop flag.
-      htmlAudio.addEventListener('ended', function() {
-        if (!audioEnabled || isPaused || !htmlAudio) return;
-        try {
-          htmlAudio.currentTime = 0;
-          var restartPromise = htmlAudio.play();
-          if (restartPromise && typeof restartPromise.catch === 'function') {
-            restartPromise.catch(function() {
-              setAudioButton('Звук: нажмите', false);
-              showAudioDiagnostic('Local HTML остановил аудио на границе цикла. Нажмите «Звук», чтобы продолжить.');
-            });
-          }
-        } catch (restartError) {
-          setAudioButton('Звук: нажмите', false);
-        }
-      });
-      htmlAudio.addEventListener('error', function() {
-        htmlAudioReady = false;
-        btnAudio.title = 'HTML-аудио не удалось загрузить: ' + (htmlAudio.error ? htmlAudio.error.code : 'ошибка источника');
-        if (audioEnabled) setAudioButton('Звук: ошибка', false);
-      });
-      htmlAudioReady = true;
-      return true;
-    } catch (e) {
-      htmlAudio = null;
-      btnAudio.title = 'HTMLAudio недоступен: ' + (e && e.message ? e.message : 'ошибка');
-      return false;
-    }
-  }
+const particles = [];
 
-  function playHtmlAudioTest() {
-    var test = null;
-    try {
-      test = new Audio(HTML_TEST_MP3);
-      test.preload = 'auto';
-      test.volume = 0.8;
-      var p = test.play();
-      if (p && typeof p.then === 'function') {
-        p.then(function() {
-          btnAudioTest.textContent = 'HTML тест: запущен';
-          btnAudioTest.title = 'HTMLAudio начал воспроизведение короткого тестового сигнала.';
-          showAudioDiagnostic('HTMLAudio: play() принят браузером. Проверьте, слышен ли сигнал.');
-          test.addEventListener('ended', function() { test = null; });
-        }).catch(function(e) {
-          btnAudioTest.textContent = 'HTML ошибка: ' + (e && e.name ? e.name : 'play');
-          var em = (e && e.message ? e.message : 'без пояснения');
-          btnAudioTest.title = 'HTMLAudio play() отклонён: ' + em;
-          showAudioDiagnostic('HTMLAudio play() отклонён — ' + (e && e.name ? e.name : 'Error') + ': ' + em);
-        });
-      } else {
-        btnAudioTest.textContent = 'Тест HTML: отправлен';
-      }
-    } catch (e) {
-      btnAudioTest.textContent = 'HTML ошибка: создание';
-      btnAudioTest.title = 'Не удалось создать HTMLAudio: ' + (e && e.message ? e.message : 'ошибка');
-      showAudioDiagnostic('Не удалось создать HTMLAudio: ' + (e && e.name ? e.name : 'Error') + ': ' + (e && e.message ? e.message : 'без пояснения'));
-    }
-  }
+function createParticle(initial = false) {
+  const angle = Math.random() * Math.PI * 2;
+  const radius = 30 + Math.random() * Math.min(width,height) * 0.55;
 
-  function setAudioButton(label, active) {
-    btnAudio.textContent = label;
-    if (active) btnAudio.classList.add('active');
-    else btnAudio.classList.remove('active');
-    if (typeof updateBioDiagnostics === 'function') updateBioDiagnostics();
-  }
+  return {
+    x3d: Math.cos(angle) * radius,
+    y3d: Math.sin(angle) * radius,
+    z: initial ? 50 + Math.random() * 950 : 1000,
+    size: .5 + Math.random() * 1.5,
+    alpha: .25 + Math.random() * .65,
+    hue: 205 + Math.random() * 100,
+    phase: Math.random() * Math.PI * 2,
+    lastX: null,
+    lastY: null
+  };
+}
 
-  function updateBioDiagnostics() {
-    var delegate = document.getElementById('pa-diag-delegate');
-    var audio = document.getElementById('pa-diag-audio');
-    if (delegate) delegate.textContent = activeDelegate === 'GPU' ? 'GPU' : 'CPU';
-    if (audio) audio.textContent = audioMode === 'HTML'
-      ? 'HTML'
-      : (audioCtx ? audioCtx.state : 'suspended');
-    if (diagMaxBlink) {
-      var blinkWindowNow = performance.now();
-      while (bioBlinkPeakSamples.length && blinkWindowNow - bioBlinkPeakSamples[0].t > 3000) bioBlinkPeakSamples.shift();
-      var maxLeftBlink = 0, maxRightBlink = 0;
-      for (var peakIndex = 0; peakIndex < bioBlinkPeakSamples.length; peakIndex++) {
-        if (bioBlinkPeakSamples[peakIndex].l > maxLeftBlink) maxLeftBlink = bioBlinkPeakSamples[peakIndex].l;
-        if (bioBlinkPeakSamples[peakIndex].r > maxRightBlink) maxRightBlink = bioBlinkPeakSamples[peakIndex].r;
-      }
-      diagMaxBlink.textContent = 'L ' + maxLeftBlink.toFixed(3) + ' / R ' + maxRightBlink.toFixed(3);
-    }
-  }
-
-  function ensureAudioContext() {
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) {
-      btnAudio.title = 'Web Audio API отсутствует; будет использован резервный HTMLAudio.';
-      return false;
-    }
-
-    if (!audioCtx) {
-      try {
-        // Safari/WebKit on supported iOS versions can expose Audio Session API.
-        // "playback" may prevent Web Audio from being silenced by the Ring/Silent switch.
-        // This is a best-effort web setting; a host app's native audio session can still govern output.
-        try {
-          if (navigator.audioSession && 'type' in navigator.audioSession) {
-            navigator.audioSession.type = 'playback';
-          }
-        } catch (sessionError) {}
-
-        try {
-          audioCtx = new AC({ latencyHint: 'playback' });
-        } catch (optionError) {
-          audioCtx = new AC();
-        }
-
-        audioCtx.onstatechange = function() {
-          updateBioDiagnostics();
-          if (!audioEnabled) return;
-          if (audioCtx.state === 'running') {
-            setAudioButton('Звук: Вкл', true);
-            btnAudio.title = 'Звуковая система активна.';
-          } else {
-            setAudioButton('Звук: восстановить', false);
-            btnAudio.title = 'iOS приостановила звук. Нажмите, чтобы восстановить воспроизведение.';
-          }
-        };
-      } catch (e) {
-        audioCtx = null;
-        setAudioButton('Звук: ошибка', false);
-        btnAudio.title = 'Не удалось создать AudioContext: ' + (e && e.message ? e.message : 'неизвестная ошибка');
-        return false;
-      }
-    }
-    return true;
-  }
-
-  function buildAudioGraph() {
-    if (masterGain) return;
-
-    var now = audioCtx.currentTime;
-
-    masterGain = audioCtx.createGain();
-    masterGain.gain.setValueAtTime(0.0001, now);
-
-    var limiter = audioCtx.createDynamicsCompressor();
-    limiter.threshold.setValueAtTime(-18, now);
-    limiter.knee.setValueAtTime(12, now);
-    limiter.ratio.setValueAtTime(3, now);
-    limiter.attack.setValueAtTime(0.015, now);
-    limiter.release.setValueAtTime(0.25, now);
-    masterGain.connect(limiter);
-    limiter.connect(audioCtx.destination);
-
-    filterNode = audioCtx.createBiquadFilter();
-    filterNode.type = 'lowpass';
-    filterNode.frequency.setValueAtTime(850, now);
-    filterNode.Q.setValueAtTime(0.7, now);
-
-    audioBusGain = audioCtx.createGain();
-    audioBusGain.gain.setValueAtTime(0.82, now);
-    stereoPannerNode = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
-    if (stereoPannerNode) { filterNode.connect(stereoPannerNode); stereoPannerNode.connect(audioBusGain); }
-    else filterNode.connect(audioBusGain);
-    audioBusGain.connect(masterGain);
-    var noiseBuffer = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * 2), audioCtx.sampleRate);
-    var noiseData = noiseBuffer.getChannelData(0), noiseState = 0;
-    for (var ni = 0; ni < noiseData.length; ni++) {
-      noiseState = (noiseState * 1664525 + 1013904223) >>> 0;
-      var edgeFade = Math.min(1, ni / (audioCtx.sampleRate * 0.08), (noiseData.length - 1 - ni) / (audioCtx.sampleRate * 0.08));
-      noiseData[ni] = ((noiseState / 4294967296) * 2 - 1) * 0.22 * Math.max(0, edgeFade);
-    }
-    noiseSource = audioCtx.createBufferSource();
-    noiseSource.buffer = noiseBuffer; noiseSource.loop = true;
-    noiseGain = audioCtx.createGain(); noiseGain.gain.setValueAtTime(0.035, now);
-    noiseSource.connect(noiseGain); noiseGain.connect(filterNode); noiseSource.start();
-
-    var merger = audioCtx.createChannelMerger(2);
-    merger.connect(filterNode);
-
-    var oscL = audioCtx.createOscillator();
-    bioOscL = oscL;
-    var gainL = audioCtx.createGain();
-    oscL.type = 'sine';
-    oscL.frequency.setValueAtTime(108.0, now);
-    gainL.gain.setValueAtTime(0.22, now);
-    oscL.connect(gainL);
-    gainL.connect(merger, 0, 0);
-    oscL.start();
-
-    var oscR = audioCtx.createOscillator();
-    osc2 = oscR;
-    var gainR = audioCtx.createGain();
-    oscR.type = 'sine';
-    oscR.frequency.setValueAtTime(118.0, now);
-    gainR.gain.setValueAtTime(0.22, now);
-    oscR.connect(gainR);
-    gainR.connect(merger, 0, 1);
-    oscR.start();
-
-    var oscHarm = audioCtx.createOscillator();
-    var gainHarm = audioCtx.createGain();
-    bioHarmGain = gainHarm;
-    oscHarm.type = 'triangle';
-    oscHarm.frequency.setValueAtTime(162.0, now);
-    gainHarm.gain.setValueAtTime(0.07, now);
-    oscHarm.connect(gainHarm);
-    gainHarm.connect(merger, 0, 0);
-    gainHarm.connect(merger, 0, 1);
-    oscHarm.start();
-  }
-
-  async function startAudio() {
-    if (audioSuspendTimer) { clearTimeout(audioSuspendTimer); audioSuspendTimer = 0; }
-    if (!ensureAudioContext()) {
-      if (!ensureHtmlAudio()) { setAudioButton('Звук: недоступен', false); return; }
-      try {
-        var htmlPlay = htmlAudio.play();
-        if (htmlPlay && typeof htmlPlay.then === 'function') await htmlPlay;
-        audioEnabled = true;
-        audioMode = 'HTML';
-        setAudioButton('Звук: HTML Вкл', true);
-        btnAudio.title = 'Резервный HTMLAudio активен; громкость плавно следует дыхательному циклу.';
-        if (!keepAwakeActive) enableWakeLock();
-      } catch (htmlError) {
-        audioEnabled = false;
-        setAudioButton('Звук: ошибка HTML', false);
-        btnAudio.title = 'HTMLAudio play() не сработал: ' + (htmlError && htmlError.message ? htmlError.message : 'проверьте ограничения оболочки');
-      }
-      return;
-    }
-
-    try {
-      // Call resume immediately inside the real tap handler, before awaiting anything.
-      // This is the important iOS/WebView user-activation requirement.
-      var resumePromise = audioCtx.resume();
-      buildAudioGraph();
-      await resumePromise;
-
-      if (audioCtx.state !== 'running') {
-        await audioCtx.resume();
-      }
-      if (audioCtx.state !== 'running') {
-        throw new Error('AudioContext не перешёл в состояние running (' + audioCtx.state + ')');
-      }
-
-      var now = audioCtx.currentTime;
-      masterGain.gain.cancelScheduledValues(now);
-      masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), now);
-      masterGain.gain.linearRampToValueAtTime(soundLevel, now + 1.4);
-
-      audioEnabled = true;
-      audioMode = 'WEB';
-      setAudioButton('Звук: Вкл', true);
-      btnAudio.title = 'Звуковая система активна. Нажмите для выключения.';
-      audioBuildFailed = false;
-      if (!keepAwakeActive) enableWakeLock();
-    } catch (e) {
-      audioEnabled = false;
-      var webErr = (e && e.name ? e.name : 'Error') + ': ' + (e && e.message ? e.message : 'без пояснения');
-      showAudioDiagnostic('Web Audio не запустился — ' + webErr + '. Проверяю HTML Audio…');
-      try {
-        if (!ensureHtmlAudio()) throw new Error('HTMLAudio не создан');
-        var fallbackPromise = htmlAudio.play();
-        if (fallbackPromise && typeof fallbackPromise.then === 'function') await fallbackPromise;
-        audioEnabled = true;
-        audioMode = 'HTML';
-        setAudioButton('Звук: HTML Вкл', true);
-        btnAudio.title = 'Резервный HTML Audio запущен.';
-        showAudioDiagnostic('Web Audio недоступен; HTML Audio запущен.');
-        if (!keepAwakeActive) enableWakeLock();
-      } catch (fallbackError) {
-        audioEnabled = false;
-        setAudioButton('Звук: ошибка HTML', false);
-        var htmlErr = (fallbackError && fallbackError.name ? fallbackError.name : 'Error') + ': ' + (fallbackError && fallbackError.message ? fallbackError.message : 'без пояснения');
-        btnAudio.title = 'Web Audio: ' + webErr + ' | HTML Audio: ' + htmlErr;
-        showAudioDiagnostic('Обе системы отклонены. Web Audio — ' + webErr + ' | HTML Audio — ' + htmlErr);
-      }
-    }
-  }
-
-  function stopAudio() {
-    if (htmlAudio) { try { htmlAudio.pause(); } catch (e) {} }
-    if (audioCtx && masterGain) {
-      try {
-        var now = audioCtx.currentTime;
-        masterGain.gain.cancelScheduledValues(now);
-        masterGain.gain.setValueAtTime(masterGain.gain.value, now);
-        masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-        if (audioSuspendTimer) clearTimeout(audioSuspendTimer);
-        audioSuspendTimer = setTimeout(function() {
-          audioSuspendTimer = 0;
-          if (!audioEnabled && audioCtx && audioCtx.state === 'running') audioCtx.suspend().catch(function() {});
-        }, 520);
-      } catch (e) {}
-    }
-    audioEnabled = false;
-    setAudioButton('Звук: Выкл', false);
-    btnAudio.title = 'Звук выключен. Нажмите для включения.';
-  }
-
-  async function testAudioOutput() {
-    if (!ensureAudioContext()) { playHtmlAudioTest(); return; }
-
-    btnAudioTest.textContent = 'Тест: запуск…';
-    btnAudioTest.title = 'Проверка аудиовыхода коротким тоном 440 Гц.';
-
-    try {
-      // resume() is called synchronously from the actual tap handler.
-      var resumePromise = audioCtx.resume();
-
-      var osc = audioCtx.createOscillator();
-      var toneGain = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(440, audioCtx.currentTime);
-      toneGain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
-      osc.connect(toneGain);
-      toneGain.connect(audioCtx.destination);
-
-      await resumePromise;
-      if (audioCtx.state !== 'running') {
-        await audioCtx.resume();
-      }
-      if (audioCtx.state !== 'running') {
-        throw new Error('AudioContext state=' + audioCtx.state);
-      }
-
-      var t = audioCtx.currentTime;
-      toneGain.gain.cancelScheduledValues(t);
-      toneGain.gain.setValueAtTime(0.0001, t);
-      toneGain.gain.linearRampToValueAtTime(0.12, t + 0.035);
-      toneGain.gain.setValueAtTime(0.12, t + 0.32);
-      toneGain.gain.linearRampToValueAtTime(0.0001, t + 0.58);
-      osc.start(t);
-      osc.stop(t + 0.60);
-
-      btnAudioTest.textContent = 'Тест: отправлен';
-      btnAudioTest.title = 'Тестовый сигнал отправлен в аудиовыход. Это не подтверждает, что динамик физически воспроизвёл звук.';
-      osc.onended = function() {
-        try { osc.disconnect(); toneGain.disconnect(); } catch (e) {}
-      };
-    } catch (e) {
-      btnAudioTest.textContent = 'Тест: ошибка';
-      var testErr = (e && e.name ? e.name : 'Error') + ': ' + (e && e.message ? e.message : 'неизвестная ошибка');
-      btnAudioTest.title = 'Ошибка аудиотеста: ' + testErr;
-      showAudioDiagnostic('Web Audio тест отклонён — ' + testErr + '. Запускаю HTML Audio тест…');
-      playHtmlAudioTest();
-    }
-  }
-
-  function toggleAudio() {
-    if (audioEnabled) { stopAudio(); return; }
-    startAudio();
-  }
-
-  function saveSettings() {
-    try {
-      localStorage.setItem('pa_intention', userIntention);
-    } catch (e) {}
-  }
-
-  function loadSettings() {
-    try {
-      localStorage.removeItem('pa_core');
-      var savedInt = localStorage.getItem('pa_intention');
-      if (savedInt !== null) {
-        inpIntention.value = savedInt;
-        updateIntentionText(savedInt, true);
-      }
-      bgSpeed = 1.0;
-      jndContrast = 0.20;
-      soundLevel = 0.75;
-      customFontSize = Math.round(Math.max(17, Math.min(22, width * 0.048)));
-      paraLayer.style.fontSize = customFontSize + 'px';
-    } catch (e) {}
-  }
-
-  function lerp(a, b, t) {
-    return a + (b - a) * t;
-  }
-
-  function smoothstep(e0, e1, x) {
-    var t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
-    return t * t * (3 - 2 * t);
-  }
-
-  function resize() {
-    width = window.innerWidth || document.documentElement.clientWidth || 428;
-    height = window.innerHeight || document.documentElement.clientHeight || 926;
-    safeW = Math.max(width, 1); safeH = Math.max(height, 1);
-    fov = Math.min(safeW, safeH) * 0.65;
-    customFontSize = Math.round(Math.max(17, Math.min(22, width * 0.048)));
-    paraLayer.style.fontSize = customFontSize + 'px';
-    // Camera inference shares the main thread/GPU budget on iPhone.
-    // DPR 1.25 reduces backing-store pixels by about 61% versus DPR 2.0.
-    // CSS dimensions remain unchanged, so layout and existing element IDs are preserved.
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    gradientCache.bg = gradientCache.depth = null;
-  }
-
-  function requestScreenWakeLock() { if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen').catch(function(){}); }
-  function resumeAudioIfNeeded() { if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) audioCtx.resume().catch(function(){}); }
-  ['touchstart','click'].forEach(function(ev){ document.addEventListener(ev,resumeAudioIfNeeded,{passive:true}); });
-  document.addEventListener('visibilitychange', function(){
-    resumeAudioIfNeeded();
-    if (document.visibilityState === 'visible') requestScreenWakeLock();
-    for (var ri=0;ri<particles.length;ri++) particles[ri].resetPrev=true;
-    lastTime=performance.now(); lastFrameStart=0;
-  });
-  window.addEventListener('resize', resize, false);
-  window.addEventListener('orientationchange', function(){ setTimeout(resize, 120); }, false);
-  resize();
-  setTimeout(resize, 150);
-
-  function createParticle(randomZ) {
-    // 3D star inside a cylindrical corridor. The central blind cylinder is
-    // excluded at spawn; x/y stay fixed while z approaches the camera.
-    var angle = Math.random() * Math.PI * 2;
-    var z = randomZ ? (0.1 + Math.random() * 999.9) : 1000;
-    var minDimLocal = Math.max(1, Math.min(width || 428, height || 926));
-    var focalLocal = minDimLocal * 0.92;
-    var focalRadius = cloudRadius > 0 ? cloudRadius : minDimLocal * 0.11;
-    var radialWorld = focalRadius * (1000.0 / focalLocal) * (0.98 + Math.random() * 0.12);
-    var palettePick = Math.random();
-    var hue = palettePick < 0.34 ? 205 + Math.random() * 18 :
-      (palettePick < 0.62 ? 188 + Math.random() * 16 :
-      (palettePick < 0.84 ? 220 + Math.random() * 22 : 252 + Math.random() * 34));
-    return {
-      x3d: Math.cos(angle) * radialWorld,
-      y3d: Math.sin(angle) * radialWorld,
-      angle: angle,
-      worldRadius: radialWorld,
-      resetPrev: true,
-      z: z,
-      hue: hue,
-      sat: 28 + Math.random() * 48,
-      lum: 72 + Math.random() * 27,
-      baseAlpha: 0.28 + Math.random() * 0.62,
-      baseWidth: 0.45 + Math.random() * 0.85,
-      streamPhase: Math.random() * Math.PI * 2,
-      streamWeight: 0.48 + Math.random() * 0.52,
-      lastX: null,
-      lastY: null
-    };
-  }
-
-  for (var k = 0; k < particleCount; k++) {
+function seedParticles() {
+  particles.length = 0;
+  for (let i = 0; i < PARTICLE_LIMIT; i++) {
     particles.push(createParticle(true));
   }
+}
 
-  function formatTime(sec) {
-    var m = Math.floor(sec / 60);
-    var s = Math.floor(sec % 60);
-    return m + ':' + (s < 10 ? '0' : '') + s;
-  }
+seedParticles();
 
-  // Nebula textures are generated once; the render loop only uses drawImage().
-  var nebulaSprites = [];
-  var focalGlowSprite = null, focalBodySprite = null, blinkWaveSprite = null;
-  function makeRadialTexture(stops, innerX, innerY, innerRadius, outerRadius) {
-    var tex = document.createElement('canvas');
-    tex.width = tex.height = 256;
-    var tctx = tex.getContext('2d');
-    var grad = tctx.createRadialGradient(innerX, innerY, innerRadius, 128, 128, outerRadius);
-    for (var si = 0; si < stops.length; si++) grad.addColorStop(stops[si][0], stops[si][1]);
-    tctx.fillStyle = grad;
-    tctx.fillRect(0, 0, 256, 256);
-    return tex;
-  }
-  function initNebulaSprites() {
-    if (nebulaSprites.length) return;
-    nebulaSprites.push(makeRadialTexture([[0,'rgba(151,75,220,0.82)'],[0.38,'rgba(110,48,184,0.40)'],[1,'rgba(75,35,150,0)']],128,128,4,126));
-    nebulaSprites.push(makeRadialTexture([[0,'rgba(82,91,210,0.78)'],[0.42,'rgba(65,57,170,0.38)'],[1,'rgba(45,40,130,0)']],128,128,4,126));
-    nebulaSprites.push(makeRadialTexture([[0,'rgba(206,133,91,0.66)'],[0.40,'rgba(147,69,143,0.34)'],[1,'rgba(100,45,130,0)']],128,128,4,126));
-    focalGlowSprite = makeRadialTexture([[0,'rgba(255,224,166,0.42)'],[0.24,'rgba(245,174,82,0.20)'],[1,'rgba(130,72,30,0)']],128,128,0,126);
-    focalBodySprite = makeRadialTexture([[0,'rgba(255,247,218,0.98)'],[0.24,'rgba(255,211,142,0.98)'],[0.62,'rgba(218,139,61,0.96)'],[0.88,'rgba(111,58,31,0.92)'],[1,'rgba(36,22,22,0.05)']],78,78,8,126);
-    blinkWaveSprite = makeRadialTexture([[0,'rgba(255,208,126,0.075)'],[0.38,'rgba(145,75,210,0.055)'],[1,'rgba(105,137,255,0)']],128,128,0,126);
-  }
-  initNebulaSprites();
+/* =========================================
+   DEEP STAR CLUSTERS
+========================================= */
 
-  // Статические текстуры сцены создаются один раз; в кадре выполняется только drawImage.
-  var lensSprite = null;
-  var hazeSprite = null;
-  function makeSoftSprite(rgb, size, innerAlpha, middleAlpha) {
-    var c = document.createElement('canvas');
-    c.width = c.height = size;
-    var g = c.getContext('2d');
-    var r = size * 0.49;
-    var grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, r);
-    grad.addColorStop(0, 'rgba(' + rgb + ',' + innerAlpha + ')');
-    grad.addColorStop(0.42, 'rgba(' + rgb + ',' + middleAlpha + ')');
-    grad.addColorStop(1, 'rgba(' + rgb + ',0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, size, size);
-    return c;
-  }
-  function initSceneSprites() {
-    hazeSprite = makeSoftSprite('91,112,163', 256, 1.0, 0.42);
-    var lc = document.createElement('canvas'); lc.width = lc.height = 256;
-    var lg = lc.getContext('2d');
-    var lgrad = lg.createRadialGradient(128, 128, 56, 128, 128, 126);
-    lgrad.addColorStop(0, 'rgba(0,0,0,0)');
-    lgrad.addColorStop(0.38, 'rgba(19,27,51,0.28)');
-    lgrad.addColorStop(0.67, 'rgba(67,82,130,0.95)');
-    lgrad.addColorStop(0.86, 'rgba(25,34,65,0.70)');
-    lgrad.addColorStop(1, 'rgba(2,4,10,0)');
-    lg.fillStyle = lgrad; lg.fillRect(0, 0, 256, 256);
-    lensSprite = lc;
-  }
-  initSceneSprites();
-  function makeRainbowIrisSprite() {
-    var c = document.createElement('canvas');
-    c.width = c.height = 256;
-    var g = c.getContext('2d');
-    var grad = g.createConicGradient(0, 128, 128);
-    grad.addColorStop(0.00, 'rgba(255,70,100,0.82)');
-    grad.addColorStop(0.16, 'rgba(255,190,70,0.78)');
-    grad.addColorStop(0.32, 'rgba(110,235,130,0.76)');
-    grad.addColorStop(0.48, 'rgba(65,210,235,0.82)');
-    grad.addColorStop(0.64, 'rgba(95,105,255,0.82)');
-    grad.addColorStop(0.80, 'rgba(210,90,245,0.78)');
-    grad.addColorStop(1.00, 'rgba(255,70,100,0.82)');
-    g.fillStyle = grad;
-    g.beginPath(); g.arc(128, 128, 119, 0, Math.PI * 2); g.fill();
-    g.globalCompositeOperation = 'destination-in';
-    var mask = g.createRadialGradient(128,128,55,128,128,124);
-    mask.addColorStop(0,'rgba(255,255,255,0)');
-    mask.addColorStop(0.34,'rgba(255,255,255,0.10)');
-    mask.addColorStop(0.58,'rgba(255,255,255,0.82)');
-    mask.addColorStop(0.78,'rgba(255,255,255,0.34)');
-    mask.addColorStop(1,'rgba(255,255,255,0)');
-    g.fillStyle=mask; g.fillRect(0,0,256,256);
-    return c;
-  }
-  function initPaletteSprites() {
-    if (paletteSprites) return;
-    paletteSprites = {
-      rainbowIris: makeRainbowIrisSprite(),
-      steel: makeSoftSprite('74,123,183', 256, 0.82, 0.36),
-      indigo: makeSoftSprite('59,40,204', 256, 0.88, 0.42),
-      violet: makeSoftSprite('106,13,173', 256, 0.78, 0.36),
-      amber: makeSoftSprite('230,161,92', 256, 0.88, 0.42),
-      emerald: makeSoftSprite('27,138,122', 256, 0.78, 0.38),
-      lavender: makeSoftSprite('125,107,145', 256, 0.70, 0.32),
-      sapphire: makeSoftSprite('36,66,148', 256, 0.62, 0.28),
-      amethyst: makeSoftSprite('105,48,150', 256, 0.58, 0.27),
-      teal: makeSoftSprite('20,105,104', 256, 0.56, 0.25),
-      velvet: makeSoftSprite('55,24,91', 256, 0.78, 0.44),
-      gold: makeSoftSprite('220,157,72', 128, 0.95, 0.50)
-    };
-  }
-  initPaletteSprites();
-  function setEyeStatus(message) {
-    if (eyeStatus) eyeStatus.textContent = message;
-    if (eyeTrackingActive) { btnCamera.textContent = 'Камера: Вкл'; }
-    else if (eyeModelLoading) { btnCamera.textContent = 'Камера: Выкл'; }
-    else { btnCamera.textContent = 'Камера: Выкл'; }
-  }
+const deepStarClusters = [];
 
-  function createVisionWorker(visionModuleUrl, wasmRoot, modelUrl) {
-    if (typeof Worker === 'undefined' || typeof createImageBitmap !== 'function') {
-      return Promise.reject(new Error('Worker/ImageBitmap недоступны'));
-    }
-    var workerSource = `
-      var landmarker = null;
-      self.onmessage = async function(event) {
-        var msg = event.data || {};
-        if (msg.type === 'init') {
-          try {
-            var vision = await import(msg.visionModuleUrl);
-            var fileset = await vision.FilesetResolver.forVisionTasks(msg.wasmRoot);
-            var opts = { baseOptions: { modelAssetPath: msg.modelUrl, delegate: 'GPU' }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: false };
-            var delegate = 'GPU';
-            try { landmarker = await vision.FaceLandmarker.createFromOptions(fileset, opts); }
-            catch (gpuError) { opts.baseOptions.delegate = 'CPU'; landmarker = await vision.FaceLandmarker.createFromOptions(fileset, opts); delegate = 'CPU'; }
-            self.postMessage({ type: 'ready', delegate: delegate });
-          } catch (error) { self.postMessage({ type: 'init-error', error: error && error.message ? error.message : String(error) }); }
-          return;
-        }
-        if (msg.type === 'frame' && landmarker) {
-          var bitmap = msg.bitmap;
-          try {
-            var result = landmarker.detectForVideo(bitmap, msg.timestamp);
-            self.postMessage({ type: 'frame-result', id: msg.id, result: result });
-          } catch (error) {
-            self.postMessage({ type: 'frame-error', id: msg.id, error: error && error.message ? error.message : String(error) });
-          } finally { if (bitmap && bitmap.close) bitmap.close(); }
-        }
-        if (msg.type === 'close') { try { if (landmarker) landmarker.close(); } catch(e) {} landmarker = null; }
-      };
-    `;
-    var blob = new Blob([workerSource], {type:'text/javascript'});
-    visionWorkerBlobUrl = URL.createObjectURL(blob);
-    visionWorker = new Worker(visionWorkerBlobUrl);
-    visionWorkerReady = false;
-    visionWorkerInitPromise = new Promise(function(resolve, reject) {
-      var settled = false;
-      var timeout = setTimeout(function() { if (!settled) { settled = true; reject(new Error('Тайм-аут запуска Worker')); } }, 20000);
-      visionWorker.onmessage = function(event) {
-        var data = event.data || {};
-        if (data.type === 'ready' && !settled) { settled = true; clearTimeout(timeout); visionWorkerReady = true; activeDelegate = data.delegate || 'GPU'; resolve(data.delegate || 'GPU'); return; }
-        if (data.type === 'init-error' && !settled) { settled = true; clearTimeout(timeout); reject(new Error(data.error || 'Worker init error')); return; }
-        if (data.type === 'frame-result' || data.type === 'frame-error') {
-          var pending = visionWorkerPending[data.id];
-          if (pending) { delete visionWorkerPending[data.id]; data.type === 'frame-result' ? pending.resolve(data.result) : pending.reject(new Error(data.error || 'Worker inference error')); }
-        }
-      };
-      visionWorker.onerror = function(error) {
-        var workerError = error instanceof Error ? error : new Error('Worker error');
-        if (!settled) { settled = true; clearTimeout(timeout); reject(workerError); }
-        Object.keys(visionWorkerPending).forEach(function(key) { visionWorkerPending[key].reject(workerError); delete visionWorkerPending[key]; });
-      };
-      visionWorker.postMessage({ type:'init', visionModuleUrl:visionModuleUrl, wasmRoot:wasmRoot, modelUrl:modelUrl });
-    });
-    return visionWorkerInitPromise;
-  }
+function seedDeepStarClusters() {
+  if (deepStarClusters.length) return;
 
-  // Low-light preprocessing before both Worker and main-thread MediaPipe inference.
-  // It enhances captured detail; it cannot recover information absent from the sensor frame.
-  var nightEnhancerCanvas = null, nightEnhancerContext = null, nightAvgLuma = 255, adaptiveGlow = 0;
-  function getNightEnhancedFrame(video) {
-    if (!video || !video.videoWidth || !video.videoHeight) return video;
-    try {
-      if (!nightEnhancerCanvas) {
-        nightEnhancerCanvas = document.createElement('canvas');
-        nightEnhancerCanvas.width = 160; nightEnhancerCanvas.height = 120;
-        nightEnhancerContext = nightEnhancerCanvas.getContext('2d', {willReadFrequently:true});
-      }
-      var nx = nightEnhancerContext;
-      nx.drawImage(video,0,0,160,120);
-      var frame = nx.getImageData(0,0,160,120), px = frame.data, total = 0;
-      for (var k=0;k<px.length;k+=4) total += 0.2126*px[k] + 0.7152*px[k+1] + 0.0722*px[k+2];
-      nightAvgLuma = total/(160*120);
-      if (nightAvgLuma < 55) {
-        for (var j=0;j<px.length;j+=4) for (var ch=0;ch<3;ch++) {
-          var lifted = 255*Math.pow(Math.max(0,px[j+ch])/255,0.45);
-          px[j+ch] = Math.max(0,Math.min(255,(lifted-127.5)*1.12+127.5));
-        }
-        nx.putImageData(frame,0,0);
-      }
-      var glowTarget = nightAvgLuma < 45 ? Math.min(0.16,(45-nightAvgLuma)/45*0.16) : 0;
-      adaptiveGlow += (glowTarget-adaptiveGlow)*0.12;
-      document.documentElement.style.setProperty('--adaptive-glow',adaptiveGlow.toFixed(4));
-      return nightEnhancerCanvas;
-    } catch (nightError) {
-      console.warn('PORTA ABYSSI: low-light preprocessing fallback.',nightError);
-      return video;
-    }
-  }
-
-  async function detectEyeFrame(video, timestamp) {
-    var inferenceFrame = getNightEnhancedFrame(video);
-    if (visionWorkerReady && visionWorker) {
-      var bitmap;
-      try { bitmap = await createImageBitmap(inferenceFrame); }
-      catch (bitmapError) {
-        console.warn('PORTA ABYSSI: createImageBitmap(video) failed; using main-thread inference.', bitmapError);
-        visionWorkerReady = false;
-        if (faceLandmarker) return faceLandmarker.detectForVideo(inferenceFrame, timestamp);
-        throw bitmapError;
-      }
-      var id = ++visionWorkerFrameSeq;
-      var resultPromise = new Promise(function(resolve, reject) { visionWorkerPending[id] = {resolve:resolve, reject:reject}; });
-      try { visionWorker.postMessage({type:'frame', id:id, timestamp:timestamp, bitmap:bitmap}, [bitmap]); }
-      catch (error) { delete visionWorkerPending[id]; if (bitmap && bitmap.close) bitmap.close(); throw error; }
-      return await resultPromise;
-    }
-    if (faceLandmarker) return faceLandmarker.detectForVideo(inferenceFrame, timestamp);
-    throw new Error('Модуль анализа глаз не готов');
-  }
-
-  async function stopEyeTracking() {
-    var stopToken = ++cameraSessionToken;
-    isCameraDesired = false;
-    eyeModelLoading = false;
-    eyeTrackingActive = false;
-    if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
-    isInferencing = false;
-    blinkArmed = false;
-    leftEyeOpenDiag = rightEyeOpenDiag = null;
-    var oldStream = eyeCameraStream;
-    eyeCameraStream = null;
-    if (oldStream) oldStream.getTracks().forEach(function(track) { try { track.stop(); } catch (e) {} });
-    if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} eyeVideo = null; }
-    var oldLandmarker = faceLandmarker;
-    faceLandmarker = null;
-    if (visionWorker) { try { visionWorker.postMessage({type:'close'}); visionWorker.terminate(); } catch(e) {} visionWorker = null; }
-    visionWorkerReady = false;
-    Object.keys(visionWorkerPending).forEach(function(key) { visionWorkerPending[key].reject(new Error('Отслеживание остановлено')); delete visionWorkerPending[key]; });
-    if (visionWorkerBlobUrl) { try { URL.revokeObjectURL(visionWorkerBlobUrl); } catch(e) {} visionWorkerBlobUrl = null; }
-    if (oldLandmarker && typeof oldLandmarker.close === 'function') {
-      try { await oldLandmarker.close(); } catch (closeError) { console.warn('MediaPipe close:', closeError); }
-    }
-    if (stopToken !== cameraSessionToken) return;
-    activeDelegate = '—';
-    updateBioDiagnostics();
-    lastVideoTime = -1;
-    btnCamera.textContent = 'Камера: Выкл';
-    btnCamera.classList.remove('active');
-    setEyeStatus(eyeAdaptationEnabled ? 'Камера отключена · автоподстройка приостановлена' : 'Камера отключена');
-    eyeStableSince = 0; tunnelStrength = 0;
-  }
-
-  async function startEyeTracking() {
-    if (eyeTrackingActive || eyeModelLoading) return;
-    cameraCalibrationStartedAt = 0; cameraCalibrationSamples = []; cameraCalibrationDone = false;
-    baseOpenness = 0.28; baseIrisRatio = 0.04; currentOpenness = 0.15; currentIrisRatio = 0.04;
-    gazeBaselineX = 0.5; gazeBaselineY = 0.5; irisBaselineCalibrated = 0.28;
-    irisProxyBaseline = null; gazeNoiseX = gazeNoiseY = irisNoise = 0;
-    gazeRawPrevX = gazeRawPrevY = irisRawPrev = null;
-    var currentToken = ++cameraSessionToken;
-    isCameraDesired = true;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setEyeStatus('Камера недоступна: нужен поддерживаемый защищённый контекст.');
-      isCameraDesired = false;
-      return;
-    }
-    eyeModelLoading = true;
-    btnCamera.disabled = false;
-    btnCamera.textContent = 'Камера: Выкл';
-    setEyeStatus('Запрашиваем разрешение на фронтальную камеру…');
-    var pendingStream = null;
-    var pendingVideo = null;
-    var pendingLandmarker = null;
-    try {
-      pendingStream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15, max: 15 } }
-      });
-      if (currentToken !== cameraSessionToken || !isCameraDesired) {
-        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
-        return;
-      }
-      eyeCameraStream = pendingStream;
-      pendingVideo = document.createElement('video');
-      pendingVideo.setAttribute('playsinline', '');
-      pendingVideo.setAttribute('webkit-playsinline', '');
-      pendingVideo.setAttribute('autoplay', '');
-      pendingVideo.muted = true;
-      pendingVideo.autoplay = true;
-      pendingVideo.srcObject = pendingStream;
-      eyeVideo = pendingVideo;
-      await pendingVideo.play();
-      if (currentToken !== cameraSessionToken || !isCameraDesired) {
-        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
-        if (pendingVideo) { try { pendingVideo.pause(); pendingVideo.srcObject = null; } catch (e) {} }
-        if (eyeVideo === pendingVideo) eyeVideo = null;
-        if (eyeCameraStream === pendingStream) eyeCameraStream = null;
-        return;
-      }
-      setEyeStatus('Камера работает. Загружаем модель анализа глаз…');
-      var vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
-      if (currentToken !== cameraSessionToken || !isCameraDesired) {
-        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
-        return;
-      }
-      var fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-      if (currentToken !== cameraSessionToken || !isCameraDesired) {
-        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
-        return;
-      }
-      var modelOptions = {
-        baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate: 'GPU' },
-        runningMode: 'VIDEO', numFaces: 1,
-        outputFaceBlendshapes: true,
-        outputFacialTransformationMatrixes: false
-      };
-      // Prefer a dedicated Worker: MediaPipe inference must not block canvas animation.
-      // Some iOS/Safari builds disallow module Workers from blob URLs; retain the
-      // original in-thread GPU/CPU path as a compatibility fallback.
-      var workerStarted = false;
-      try {
-        await createVisionWorker(
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm',
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
-          'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
-        );
-        workerStarted = true;
-        activeDelegate = activeDelegate + ' · WORKER';
-      } catch (workerError) {
-        // Safari/iOS can reject module imports from Blob Workers. Keep the full
-        // application alive and use MediaPipe's supported in-thread fallback.
-        console.warn('PORTA ABYSSI: Worker unavailable; switching to Safari-compatible main-thread inference.', workerError);
-        if (visionWorker) { try { visionWorker.terminate(); } catch(e) {} visionWorker = null; }
-        visionWorkerReady = false;
-        if (visionWorkerBlobUrl) { try { URL.revokeObjectURL(visionWorkerBlobUrl); } catch(e) {} visionWorkerBlobUrl = null; }
-        try {
-          pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
-          activeDelegate = 'GPU · MAIN';
-        } catch (gpuError) {
-          modelOptions.baseOptions.delegate = 'CPU';
-          pendingLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, modelOptions);
-          activeDelegate = 'CPU · MAIN';
-        }
-      }
-      updateBioDiagnostics();
-      if (currentToken !== cameraSessionToken || !isCameraDesired) {
-        if (pendingLandmarker && typeof pendingLandmarker.close === 'function') {
-          try { await pendingLandmarker.close(); } catch (e) {}
-        }
-        pendingStream.getTracks().forEach(function(t) { try { t.stop(); } catch (e) {} });
-        if (pendingVideo) { try { pendingVideo.pause(); pendingVideo.srcObject = null; } catch (e) {} }
-        if (eyeVideo === pendingVideo) eyeVideo = null;
-        if (eyeCameraStream === pendingStream) eyeCameraStream = null;
-        return;
-      }
-      faceLandmarker = pendingLandmarker;
-      updateBioDiagnostics();
-      pendingLandmarker = null;
-      eyeTrackingActive = true;
-      btnCamera.textContent = 'Камера: Вкл';
-      btnCamera.classList.add('active');
-      setEyeStatus('Отслеживание активно · анализ выполняется на устройстве');
-      eyeLastInference = 0;
-      scheduleEyeInference();
-    } catch (err) {
-      if (pendingLandmarker && typeof pendingLandmarker.close === 'function') {
-        try { await pendingLandmarker.close(); } catch (closeError) { console.warn('MediaPipe cleanup:', closeError); }
-      }
-      if (pendingStream) pendingStream.getTracks().forEach(function(track) { try { track.stop(); } catch (e) {} });
-      if (currentToken === cameraSessionToken) {
-        eyeTrackingActive = false;
-        isCameraDesired = false;
-        eyeCameraStream = null;
-        if (eyeVideo) { try { eyeVideo.pause(); eyeVideo.srcObject = null; } catch (e) {} eyeVideo = null; }
-        faceLandmarker = null;
-        activeDelegate = '—';
-        updateBioDiagnostics();
-        var msg = err && err.name ? err.name : 'ошибка';
-        var detail = err && err.message ? err.message : '';
-        setEyeStatus('Не удалось запустить камеру/модель: ' + msg + (detail ? ' — ' + detail : ''));
-      }
-    } finally {
-      if (currentToken === cameraSessionToken) {
-        eyeModelLoading = false;
-        btnCamera.disabled = false;
-      }
-    }
-  }
-
-    function eyeDistance(a, b) {
-    var dx = a.x - b.x, dy = a.y - b.y;
-    return Math.sqrt(dx * dx + dy * dy);
-  }
-
-  
-
-  function cancelEyeInferenceSchedule() {
-    if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
-  }
-
-  function scheduleEyeInference() {
-    if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
-    if (isInferencing || isPaused || !eyeTrackingActive) return;
-    var delay = Math.max(90, Math.min(220, Math.round((lastDetectMs || 70) * 1.15))); 
-    eyeInferenceTimer = setTimeout(function() {
-      eyeInferenceTimer = 0;
-      if (isInferencing || isPaused || !eyeTrackingActive) return;
-      processEyeFrame(performance.now(), null);
-    }, delay);
-  }
-
-  async function processEyeFrame(callbackNow, frameMetadata) {
-    if (frameMetadata && isFinite(frameMetadata.presentedFrames)) {
-      var presented = Number(frameMetadata.presentedFrames);
-      if (lastPresentedFrameCount && presented > lastPresentedFrameCount + 1) {
-        inferenceSkippedCount += presented - lastPresentedFrameCount - 1;
-      }
-      lastPresentedFrameCount = presented;
-    }
-    if (!eyeTrackingActive || isPaused || document.hidden || (!faceLandmarker && !visionWorkerReady) || !eyeVideo || eyeVideo.readyState < 2) {
-      scheduleEyeInference();
-      return;
-    }
-    if (isInferencing) {
-      inferenceSkippedCount++;
-      scheduleEyeInference();
-      return;
-    }
-    if (!(eyeVideo.readyState >= 2 && eyeVideo.currentTime !== lastVideoTime)) {
-      inferenceSkippedCount++;
-      scheduleEyeInference();
-      return;
-    }
-    var videoTime = eyeVideo.currentTime;
-    if (!isFinite(videoTime)) {
-      inferenceSkippedCount++;
-      scheduleEyeInference();
-      return;
-    }
-    lastVideoTime = videoTime;
-    var timestamp = performance.now();
-    if (inferenceLastStartedAt) inferenceIntervalMs = timestamp - inferenceLastStartedAt;
-    inferenceLastStartedAt = timestamp;
-    inferenceStartedAt = timestamp;
-    isInferencing = true;
-    var result = null;
-    var detectStart = performance.now();
-    try {
-      // Worker inference is asynchronous; fallback may still run synchronously on older Safari.
-      detectStart = performance.now();
-      lastDetectStartedAt = detectStart;
-      result = await detectEyeFrame(eyeVideo, timestamp);
-      lastDetectEndedAt = performance.now();
-      lastDetectMs = lastDetectEndedAt - detectStart;
-      inferenceSuccessCount++;
-      var lm = result && result.faceLandmarks && result.faceLandmarks[0];
-      if (!lm) {
-        eyeFace.textContent = 'Не найдено'; eyeGaze.textContent = '—'; eyeIris.textContent = '—';
-        eyeAdaptation = 0.5;
-        eyeGazePositionTarget = 0.5;
-        eyeGazeYTarget = 0.5;
-        eyeIrisSizeTarget = 0.28;
-        gazeStability = 0;
-        faceCalm += (0.5 - faceCalm) * 0.08;
-        blinkRelaxation += (0.35 - blinkRelaxation) * 0.05;
-        immersionIndex += (0 - immersionIndex) * 0.025;
-        if (immersionDisplay) immersionDisplay.textContent = Math.round(immersionIndex * 100) + '%';
-        eyeStableSince = 0;
-        eyeAdaptationSmoothed += (0.5 - eyeAdaptationSmoothed) * 0.08;
-        leftEyeOpenDiag = rightEyeOpenDiag = null;
-        // Re-arm only after both eyes are observed open again after tracking loss.
-        blinkArmed = false;
-        eyeLastBlink = false;
-        setEyeStatus('Лицо не обнаружено · расположите телефон напротив лица');
-      } else {
-        eyeFace.textContent = 'Обнаружено';
-        // Require valid landmarks for BOTH eyes; one-sided tracking loss cannot trigger a blink.
-        var required = [33,133,159,145,362,263,386,374,468,469,471,473,474,476];
-        var landmarksValid = required.every(function(index) {
-          var point = lm[index];
-          return !!point && isFinite(point.x) && isFinite(point.y);
-        });
-        if (!landmarksValid) {
-          leftEyeOpenDiag = rightEyeOpenDiag = null;
-          blinkArmed = false;
-          eyeLastBlink = false;
-          setEyeStatus('Ожидание надёжного отслеживания обоих глаз');
-        } else {
-          var leftIris = lm[468], rightIris = lm[473];
-          var leftOuter = lm[33], leftInner = lm[133], rightInner = lm[362], rightOuter = lm[263];
-          var leftTop = lm[159], leftBottom = lm[145], rightTop = lm[386], rightBottom = lm[374];
-          var leftEyeWidth = eyeDistance(leftOuter, leftInner);
-          var rightEyeWidth = eyeDistance(rightOuter, rightInner);
-          // Reject degenerate geometry caused by partial face loss or extreme yaw.
-          var eyeGeometryValid = leftEyeWidth > 0.008 && rightEyeWidth > 0.008 &&
-            eyeDistance(rightOuter, rightInner) > 0.008 &&
-            Math.abs(leftInner.x - leftOuter.x) > 0.001 && Math.abs(rightOuter.x - rightInner.x) > 0.001 &&
-            Math.min(leftEyeWidth, rightEyeWidth) / Math.max(leftEyeWidth, rightEyeWidth) > 0.25;
-          if (!eyeGeometryValid) {
-            currentOpenness = 0.15; gazeOffCenter = 1.0; gazeSteerX = 0; gazeSteerY = 0; irisEnergy = 0;
-            leftEyeOpenDiag = rightEyeOpenDiag = null;
-            blinkArmed = false;
-            eyeLastBlink = false;
-            setEyeStatus('Недостаточная видимость обоих глаз');
-          } else {
-            var leftRatio = leftEyeWidth > 0 ? (leftIris.x - leftOuter.x) / (leftInner.x - leftOuter.x) : 0.5;
-            var rightRatio = (rightIris.x - rightInner.x) / (rightOuter.x - rightInner.x);
-            var gazeRatio = (leftRatio + rightRatio) / 2;
-            var eyeOpenL = eyeDistance(leftTop, leftBottom) / Math.max(0.0001, leftEyeWidth);
-            var eyeOpenR = eyeDistance(rightTop, rightBottom) / Math.max(0.0001, eyeDistance(rightOuter, rightInner));
-            leftEyeOpenDiag = eyeOpenL;
-            rightEyeOpenDiag = eyeOpenR;
-            var blinkNow = false;
-            var closureMs = 0;
-            eyeLastBlink = false;
-            var eyeOpen = (eyeOpenL + eyeOpenR) / 2;
-            currentOpenness = eyeOpen;
-            eyeRoll = Math.atan2(rightOuter.y - leftOuter.y, rightOuter.x - leftOuter.x);
-            if (!isFinite(eyeRoll)) eyeRoll = 0;
-            var halfLidTremor = eyeOpen >= 0.25 && eyeOpen <= 0.45;
-            var rareBlink = eyeBlinkCount <= 7;
-            var blinkTarget = (rareBlink ? 0.62 : 0.28) + (closureMs > 350 ? 0.25 : 0) + (halfLidTremor ? 0.12 : 0);
-            if (eyeBlinkCount >= 18) blinkTarget -= 0.42;
-            if (blinkNow && closureMs < 120) blinkTarget -= 0.16;
-            blinkRelaxation += (Math.max(0, Math.min(1, blinkTarget)) - blinkRelaxation) * 0.12;
-            var irisDiameterProxy = (eyeDistance(lm[469], lm[471]) / Math.max(0.0001, leftEyeWidth) + eyeDistance(lm[474], lm[476]) / Math.max(0.0001, eyeDistance(rightOuter, rightInner))) / 2;
-            // Three-second per-user calibration. Robust median rejects isolated camera jitter.
-            if (!cameraCalibrationStartedAt) { cameraCalibrationStartedAt = timestamp; cameraCalibrationSamples = []; cameraCalibrationDone = false; }
-            var rawGY = (leftIris.y + rightIris.y) * 0.5;
-            currentIrisRatio = irisDiameterProxy;
-            if (!cameraCalibrationDone && timestamp - cameraCalibrationStartedAt <= 3000) {
-              cameraCalibrationSamples.push({x:gazeRatio,y:rawGY,iris:irisDiameterProxy,open:eyeOpen,gx:gazeRatio,gy:rawGY});
-              if (cameraCalibrationSamples.length > 90) cameraCalibrationSamples.shift();
-            }
-            if (!cameraCalibrationDone && timestamp - cameraCalibrationStartedAt >= 3000 && cameraCalibrationSamples.length >= 8) {
-              gazeBaselineX = medianValue(cameraCalibrationSamples.map(function(v){return v.x;}));
-              gazeBaselineY = medianValue(cameraCalibrationSamples.map(function(v){return v.y;}));
-              irisBaselineCalibrated = medianValue(cameraCalibrationSamples.map(function(v){return v.iris;}));
-              baseOpenness = medianValue(cameraCalibrationSamples.map(function(v){return v.open;}));
-              baseIrisRatio = irisBaselineCalibrated;
-              gazeBaselineX = medianValue(cameraCalibrationSamples.map(function(v){return v.gx;}));
-              gazeBaselineY = medianValue(cameraCalibrationSamples.map(function(v){return v.gy;}));
-              irisProxyBaseline = irisBaselineCalibrated;
-              cameraCalibrationDone = true;
-              setEyeStatus('Калибровка завершена · биосигнал адаптирован');
-            }
-            // Adaptive dead-band only suppresses tiny high-frequency sensor noise.
-            var dxRaw = gazeRawPrevX === null ? 0 : gazeRatio-gazeRawPrevX;
-            var dyRaw = gazeRawPrevY === null ? 0 : rawGY-gazeRawPrevY;
-            var diRaw = irisRawPrev === null ? 0 : irisDiameterProxy-irisRawPrev;
-            gazeRawPrevX=gazeRatio; gazeRawPrevY=rawGY; irisRawPrev=irisDiameterProxy;
-            var nightDeadzoneScale = nightAvgLuma < 45 ? 1.3 : 1.0;
-            var noiseFloorX = Math.max(0.0007, Math.min(0.004, gazeNoiseX*1.35)) * nightDeadzoneScale;
-            var noiseFloorY = Math.max(0.0007, Math.min(0.004, gazeNoiseY*1.35)) * nightDeadzoneScale;
-            var noiseFloorI = Math.max(0.00025, Math.min(0.0018, irisNoise*1.35)) * nightDeadzoneScale;
-            if (Math.abs(dxRaw)<noiseFloorX) gazeRatio = (gazeRawPrevX-dxRaw);
-            else gazeNoiseX += (Math.abs(dxRaw)-gazeNoiseX)*0.018;
-            if (Math.abs(dyRaw)<noiseFloorY) rawGY = (gazeRawPrevY-dyRaw);
-            else gazeNoiseY += (Math.abs(dyRaw)-gazeNoiseY)*0.018;
-            if (Math.abs(diRaw)<noiseFloorI) irisDiameterProxy = irisRawPrev-diRaw;
-            else irisNoise += (Math.abs(diRaw)-irisNoise)*0.018;
-            if (cameraCalibrationDone) {
-              gazeRatio = Math.max(0,Math.min(1,0.5+(gazeRatio-gazeBaselineX)*gazeMicroGain));
-              rawGY = Math.max(0,Math.min(1,gazeBaselineY+(rawGY-gazeBaselineY)*gazeMicroGain));
-              // Exposure compensation follows scene luminance, not camera auto-exposure.
-              var sceneLum = 0.12 + 0.20 * nebulaCycleIntensity;
-              irisSceneCompensation = 1 / Math.max(0.82, Math.min(1.18, 1 + (sceneLum-0.22)*0.45));
-              irisDiameterProxy *= irisSceneCompensation;
-            }
-
-            eyeIris.textContent = (irisDiameterProxy * 100).toFixed(1) + '% ширины глаза';
-            eyeGazePositionTarget = Math.max(0, Math.min(1, gazeRatio));
-            eyeGazeYTarget = Math.max(0, Math.min(1, rawGY));
-            eyeIrisSizeTarget = Math.max(0.12, Math.min(0.48, irisDiameterProxy));
-            eyeGazeHistory.push(gazeRatio);
-            if (eyeGazeHistory.length > 24) eyeGazeHistory.shift();
-            var mean = eyeGazeHistory.reduce(function(a,b){ return a+b; }, 0) / eyeGazeHistory.length;
-            var variance = eyeGazeHistory.reduce(function(a,b){ return a + Math.pow(b-mean,2); }, 0) / eyeGazeHistory.length;
-            var stability = Math.max(0, Math.min(100, 100 - Math.sqrt(variance) * 500));
-            gazeStability = stability / 100;
-            eyeGaze.textContent = stability.toFixed(0) + '% стаб.';
-            var blendCats = result && result.faceBlendshapes && result.faceBlendshapes[0] ? result.faceBlendshapes[0].categories : [];
-            var blend = {};
-            var bioBlinkL = 0, bioBlinkR = 0;
-            for (var bi = 0; bi < blendCats.length; bi++) blend[blendCats[bi].categoryName] = blendCats[bi].score || 0;
-            bioBlinkL = blend.eyeBlinkLeft || 0; bioBlinkR = blend.eyeBlinkRight || 0;
-            bioBlinkPeakSamples.push({ t: timestamp, l: bioBlinkL, r: bioBlinkR });
-            while (bioBlinkPeakSamples.length && timestamp - bioBlinkPeakSamples[0].t > 3000) bioBlinkPeakSamples.shift();
-            updateBioDiagnostics();
-            if (cameraCalibrationDone) processBioBlink(timestamp, bioBlinkL, bioBlinkR);
-            blinkNow = cameraCalibrationDone && bioBlinkL > 0.5 && bioBlinkR > 0.5;
-            eyeLastBlink = blinkNow;
-            eyeBlink.textContent = eyeBlinkCount + '/мин';
-            BioStateTracker_update(timestamp, bioBlinkL, bioBlinkR,
-              (leftIris.x-leftOuter.x)/Math.max(0.001,leftInner.x-leftOuter.x),
-              (eyeLocalY(leftIris, leftOuter, leftInner, leftTop, leftBottom) +
-               eyeLocalY(rightIris, rightOuter, rightInner, rightTop, rightBottom)) * 0.5, true);
-            var browDownL = blend.browDownLeft || 0;
-            var browDownR = blend.browDownRight || 0;
-            var jawOpen = blend.jawOpen || 0;
-            var jawForward = blend.jawForward || 0;
-            var faceTension = (browDownL + browDownR) * 0.19 + jawOpen * 0.34 + jawForward * 0.28;
-            var faceCalmTarget = Math.max(0, Math.min(1, 1 - faceTension));
-            faceCalm += (faceCalmTarget - faceCalm) * 0.04;
-            var immersionTarget = Math.max(0, Math.min(1, gazeStability * 0.42 + blinkRelaxation * 0.30 + faceCalm * 0.28));
-            immersionIndex += (immersionTarget - immersionIndex) * 0.10;
-            if (immersionDisplay) immersionDisplay.textContent = Math.round(immersionIndex * 100) + '%';
-            var centeredEnough = Math.abs(mean - 0.5) < 0.16;
-            // Fixation is a sustained state, not a blink event. A normal blink (or one
-            // noisy inference sample) does not restart the tunnel's acceleration ramp.
-            if (stability >= 90 && centeredEnough) {
-              if (!eyeStableSince) eyeStableSince = timestamp;
-              eyeStableLastSeenAt = timestamp;
-              if (irisProxyBaseline === null && cameraCalibrationDone) irisProxyBaseline = irisDiameterProxy;
-            } else if (eyeStableLastSeenAt && timestamp - eyeStableLastSeenAt > 900) {
-              eyeStableSince = 0;
-            }
-            setEyeStatus(blinkNow ? 'Моргание · фиксация сохраняется' : 'Отслеживание фиксации · периферическое зрение не измеряется');
-            eyeAdaptation = stability / 100;
-            eyeAdaptationSmoothed += (eyeAdaptation - eyeAdaptationSmoothed) * 0.08;
-          }
-        }
-      }
-    } catch (err) {
-      setEyeStatus('Ошибка анализа кадров: ' + (err && err.message ? err.message : 'неизвестная ошибка'));
-    } finally {
-      lastDetectMs = performance.now() - detectStart;
-      isInferencing = false;
-      inferenceStartedAt = 0;
-    }
-    scheduleEyeInference();
-  }
-
-  function updateDynamicQuality(now, renderDurationMs) {
-    // Use end-to-end frame cadence as well as canvas cost. Inference is ideally
-    // isolated in a Worker; main-thread fallback cost is reflected by frame cadence.
-    var cleanMs = Math.max(0, renderDurationMs || 0);
-    var cadenceMs = frameDeltaMsEma || 0;
-    var budgetMs = Math.max(cleanMs, cadenceMs > 0 ? cadenceMs * 0.72 : cleanMs);
-    frameSamples.push({ t: now, ms: budgetMs });
-    while (frameSamples.length && now - frameSamples[0].t > 3000) frameSamples.shift();
-
-    var sum = 0;
-    var sorted = [];
-    for (var qi = 0; qi < frameSamples.length; qi++) {
-      sum += frameSamples[qi].ms;
-      sorted.push(frameSamples[qi].ms);
-    }
-    frameAvgMs = frameSamples.length ? sum / frameSamples.length : cleanMs;
-    sorted.sort(function(a, b) { return a - b; });
-    var p90Index = Math.max(0, Math.ceil(sorted.length * 0.90) - 1);
-    var frameP90Ms = sorted.length ? sorted[p90Index] : cleanMs;
-
-    // 18 ms is the degradation threshold. A short streak is tolerated,
-    // and level changes are rate-limited to avoid cascading into EMERGENCY.
-    if (budgetMs > 18) {
-      slowFrameStreak++;
-      if (!lowFpsSince) lowFpsSince = now;
-    } else {
-      slowFrameStreak = 0;
-      if (frameAvgMs <= 17) lowFpsSince = 0;
-    }
-
-    var downgradeReady = slowFrameStreak >= 4 ||
-      (frameAvgMs > 18 && lowFpsSince && now - lowFpsSince >= 1500);
-
-    if (downgradeReady && qualityLevel < 3 &&
-        (!lowFpsSince || now - lowFpsSince >= 1000)) {
-      qualityLevel++;
-      slowFrameStreak = 0;
-      lowFpsSince = now;
-      recoverySince = 0;
-    } else if (frameP90Ms < 15.5 && qualityLevel > 0) {
-      if (!recoverySince) recoverySince = now;
-      if (now - recoverySince >= 5000) {
-        qualityLevel--;
-        recoverySince = now;
-        lowFpsSince = 0;
-        slowFrameStreak = 0;
-      }
-    } else if (budgetMs > 18 || frameP90Ms >= 15.5) {
-      recoverySince = 0;
-    }
-
-    qualityScale = qualityScales[qualityLevel];
-  }
-
-  function cachedRadialSprite(slot, key, size, stops) {
-    var cached = gradientCache[slot];
-    if (cached && cached.key === key) return cached.canvas;
-    var c = document.createElement('canvas');
-    c.width = c.height = size;
-    var g = c.getContext('2d');
-    var grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size * 0.49);
-    for (var i = 0; i < stops.length; i++) grad.addColorStop(stops[i][0], stops[i][1]);
-    g.fillStyle = grad;
-    g.fillRect(0, 0, size, size);
-    gradientCache[slot] = { key: key, canvas: c };
-    return c;
-  }
-
-  function renderHudDiagnostics(fps, frameMs) {
-    if (!diagPanel || diagPanel.hidden) return;
-    diagFps.textContent = frameDeltaMsEma > 0 ? (1000 / frameDeltaMsEma).toFixed(0) : '—';
-    diagFrame.textContent = renderMsEma === null ? '—' : renderMsEma.toFixed(1);
-    if (diagDelta) diagDelta.textContent = frameDeltaMsEma === null ? '—' : frameDeltaMsEma.toFixed(1);
-    diagDetect.textContent = eyeTrackingActive ? lastDetectMs.toFixed(1) + ' ms' : '—';
-    if (diagDetectRange) diagDetectRange.textContent = eyeTrackingActive && lastDetectEndedAt ? lastDetectStartedAt.toFixed(0) + ' → ' + lastDetectEndedAt.toFixed(0) + ' ms' : '—';
-    if (diagMainBlock) diagMainBlock.textContent = eyeTrackingActive ? (visionWorkerReady ? 'Worker · async' : lastDetectMs.toFixed(1) + ' ms MAIN detect') + (inferenceObserver ? ' · LT ' + inferenceLongTaskMs.toFixed(0) + ' ms' : ' · LT API n/a') : '—';
-    if (diagInferenceInterval) diagInferenceInterval.textContent = eyeTrackingActive && inferenceIntervalMs ? inferenceIntervalMs.toFixed(1) + ' ms' : '—';
-    if (diagInferenceCounts) diagInferenceCounts.textContent = inferenceSuccessCount + ' / ' + inferenceSkippedCount;
-    if (diagLeftEye) diagLeftEye.textContent = leftEyeOpenDiag === null ? '—' : leftEyeOpenDiag.toFixed(3);
-    if (diagRightEye) diagRightEye.textContent = rightEyeOpenDiag === null ? '—' : rightEyeOpenDiag.toFixed(3);
-    if (diagBlinks) diagBlinks.textContent = String(eyeBlinkCount);
-    if (diagLastBlink) diagLastBlink.textContent = blinkEventAt ? Math.max(0, (performance.now() - blinkEventAt) / 1000).toFixed(1) + ' s' : '—';
-    if (diagTracking) diagTracking.textContent = eyeTrackingActive ? eyeCaptureMethod + (isInferencing ? ' · BUSY' : ' · ACTIVE') + ' · LT ' + inferenceLongTaskMs.toFixed(0) + 'ms' : 'OFF';
-    diagDelegate.textContent = eyeTrackingActive ? activeDelegate : '—';
-    diagQuality.textContent = qualityNames[qualityLevel];
-    diagAudio.textContent = audioCtx ? audioCtx.state : (htmlAudio ? (htmlAudio.paused ? 'paused' : 'running') : '—');
-    if (diagImmersion) diagImmersion.textContent = Math.round(immersionIndex * 100) + '%';
-  }
-
-
-    var bioBlinkWasClosed = false;
-  var blinkCooldown = 450;
-  var lastBlinkRegisteredAt = 0;
-  function processBioBlink(now, leftBlink, rightBlink) {
-    var fullBlink = leftBlink > 0.5 && rightBlink > 0.5;
-    if (fullBlink && !bioBlinkWasClosed) {
-      if (now - lastBlinkRegisteredAt >= blinkCooldown) {
-        lastBlinkRegisteredAt = now;
-        blinkEventAt = now;
-        blinkWaveAt = now; blinkWaveStrength = 1;
-        eyeBlinkCount++;
-      }
-      bioBlinkWasClosed = true;
-    } else if (
-      leftBlink >= 0.22 && leftBlink <= 0.48 &&
-      rightBlink >= 0.22 && rightBlink <= 0.48
-    ) {
-      blinkRelaxation += (0.82 - blinkRelaxation) * 0.055;
-    } else if (!fullBlink) {
-      bioBlinkWasClosed = false;
-    }
-  }
-
-  function eyeLocalY(iris, outer, inner, upperLid, lowerLid) {
-    var dx = inner.x - outer.x;
-    var dy = inner.y - outer.y;
-    var eyeWidth = Math.max(0.0001, Math.sqrt(dx * dx + dy * dy));
-    var ux = dx / eyeWidth;
-    var uy = dy / eyeWidth;
-    var nx = -uy;
-    var ny = ux;
-    var midX = (upperLid.x + lowerLid.x) * 0.5;
-    var midY = (upperLid.y + lowerLid.y) * 0.5;
-    return ((iris.x - midX) * nx + (iris.y - midY) * ny) / eyeWidth;
-  }
-
-function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
-    // A 2.5 s gaze window; normalized positions are relative to the eye corners.
-    if (valid && isFinite(gazeX) && isFinite(gazeY)) {
-      bioGazeSamples.push({t:now, x:gazeX, y:gazeY});
-      while (bioGazeSamples.length && now-bioGazeSamples[0].t>2500) bioGazeSamples.shift();
-    }
-    if (bioGazeSamples.length >= 5) {
-      var mx=0, my=0;
-      for (var i=0;i<bioGazeSamples.length;i++){mx+=bioGazeSamples[i].x;my+=bioGazeSamples[i].y;}
-      mx/=bioGazeSamples.length; my/=bioGazeSamples.length;
-      var variance=0;
-      for (var j=0;j<bioGazeSamples.length;j++){
-        var dx=bioGazeSamples[j].x-mx, dy=bioGazeSamples[j].y-my;
-        variance += dx*dx+dy*dy;
-      }
-      variance/=bioGazeSamples.length;
-      var windowStability=Math.max(0,Math.min(1,1-Math.sqrt(variance)*8.5));
-      gazeStability += (windowStability-gazeStability)*0.10;
-    }
-    var blinkNow = blinkL > 0.5 && blinkR > 0.5;
-    var recent=0, rapid=0, longSoft=0;
-    for(var k=0;k<bioBlinkTimes.length;k++){
-      if(now-bioBlinkTimes[k].t<30000){recent++; if(bioBlinkTimes[k].d<180) rapid++; if(bioBlinkTimes[k].d>350) longSoft++;}
-    }
-    var blinkTarget=Math.max(0.12,Math.min(1,0.68 + Math.min(0.18,longSoft*0.06) -
-      Math.max(0,recent-12)*0.035 - rapid*0.025));
-    if(blinkNow && blinkL>0.25 && blinkL<0.45 && blinkR>0.25 && blinkR<0.45) blinkTarget=Math.max(blinkTarget,0.78);
-    bioBlinkRelax += (blinkTarget-bioBlinkRelax)*0.035;
-    blinkRelaxation += (bioBlinkRelax-blinkRelaxation)*0.045;
-  }
-
-  function SessionDirector_update(now) {
-    if (bioPhase === 'DEEPENING' ? immersionIndex > DEEPENING_EXIT : immersionIndex >= DEEPENING_ENTER) bioPhaseTarget = 'DEEPENING';
-    else if (bioPhase === 'FIXATION' ? gazeStability > FIXATION_EXIT : gazeStability >= FIXATION_ENTER) bioPhaseTarget = 'FIXATION';
-    else bioPhaseTarget = 'PACING';
-    changePhase(bioPhaseTarget, now);
-    var target=bioPhase==='REORIENTATION'?1:(bioPhase==='DEEPENING'?0.92:(bioPhase==='FIXATION'?0.62:0.18));
-    bioReorient += (target-bioReorient)*0.012;
-    bioFog += ((bioPhase==='DEEPENING'?0.58:(bioPhase==='FIXATION'?0.30:0.12))-bioFog)*0.018;
-    bioFlightEase += (((bioPhase==='DEEPENING')?0.48:((bioPhase==='REORIENTATION')?0.82:((bioPhase==='FIXATION')?0.72:1.0)))-bioFlightEase)*0.015;
-    if (diagPanel && !diagPanel.hidden) {
-      var ph=document.getElementById('pa-diag-phase'), gz=document.getElementById('pa-diag-gaze'), bi=document.getElementById('pa-diag-bio');
-      if(ph) ph.textContent=bioPhase;
-      if(gz) gz.textContent=Math.round(gazeStability*100)+'%';
-      if(bi) bi.textContent='B '+blinkRelaxation.toFixed(2)+' · F '+faceCalm.toFixed(2);
-    }
-  }
-
-  function maybeSpeakAffirmation(now) {
-    var theme=document.getElementById('pa-affirmation-theme');
-    var themeValue=theme?theme.value:'none';
-    var eligible=audioEnabled && !isPaused && immersionIndex>0.60 && gazeStability>0.68 &&
-      faceCalm>0.42 && bioPhase!=='REORIENTATION' && themeValue!=='none';
-    if(!eligible || bioVoiceBusy || now-bioLastVoiceAt<26000) return;
-    // Deliver only in the exhale half of a slow 10 s breathing cycle.
-    var breath=(simTime%10)/10;
-    if(breath<0.55 || breath>0.88) return;
-    var file=document.getElementById('pa-voice-audio');
-    if(file && file.src && file.paused && file.readyState>=2) {
-      bioVoiceBusy=true; bioLastVoiceAt=now;
-      file.volume=0.16;
-      var play=file.play();
-      if(play && play.then) play.then(function(){bioVoiceBusy=false;}).catch(function(){bioVoiceBusy=false;});
-      else bioVoiceBusy=false;
-      return;
-    }
-    if(typeof window.speechSynthesis==='undefined') return;
-    var phrases={
-      calm:['С каждым выдохом можно отпускать напряжение.','Сейчас достаточно просто быть здесь.','Покой может приходить мягко, в своём темпе.'],
-      energy:['Я позволяю себе спокойно восстановить силы.','Каждый вдох приносит ясность и свежесть.','Я возвращаюсь к себе с лёгкостью.'],
-      clarity:['Ясность приходит без усилия.','Я могу выбирать спокойно и уверенно.','Моё внимание устойчиво, мой следующий шаг ясен.']
-    };
-    var list=phrases[themeValue]||phrases.calm;
-    var utterance=new SpeechSynthesisUtterance(list[Math.floor(Math.random()*list.length)]);
-    utterance.lang='ru-RU'; utterance.rate=0.78; utterance.pitch=0.88; utterance.volume=0.30;
-    bioVoiceBusy=true; bioLastVoiceAt=now;
-    utterance.onend=utterance.onerror=function(){bioVoiceBusy=false;};
-    window.speechSynthesis.speak(utterance);
-  }
-
-  function updateAudioState() {
-    var depth = Math.max(0, Math.min(1, immersionIndex));
-    var gaze = eyeTrackingActive && eyeStableLastSeenAt > 0 && (performance.now() - eyeStableLastSeenAt) < 900
-      ? Math.max(0, Math.min(1, gazeStability)) : 0;
-    var irisDepth = Math.max(0, Math.min(1, irisProxyBaseline && irisProxyBaseline > 0
-      ? (eyeIrisSizeSmoothed / irisProxyBaseline - 1) / 0.15 : 0));
-    if (audioEnabled && filterNode && audioBusGain && audioCtx && audioCtx.state === 'running') {
-      var audioNow = audioCtx.currentTime;
-      var elapsed = getActiveSessionDuration(performance.now()) / 60000;
-      var exitMix = smoothstep(14.25, 15, elapsed);
-      var coreMix = smoothstep(7, 8, elapsed) * (1-smoothstep(12, 12.5, elapsed));
-      var MAX_SPEED = 5.4;
-      var carrier = (104 - 12*gaze - 5*irisDepth - 3*depth) * (1-exitMix) + (110+8*exitMix)*exitMix;
-      var beat = 10.0 - (currentSpeed/MAX_SPEED)*5.5 + exitMix*6.0;
-      carrier *= (1.0-(currentSpeed/MAX_SPEED)*0.25+exitMix*0.20);
-      var tau = 0.32;
-      scheduleParam(filterNode.frequency, 520 + 620*nebulaCycleIntensity - 180*gaze + 140*exitMix, audioNow, tau);
-      scheduleParam(filterNode.Q, 0.65 + 0.28*nebulaCycleIntensity, audioNow, tau);
-      scheduleParam(audioBusGain.gain, 0.62 + 0.20*nebulaCycleIntensity - 0.08*exitMix, audioNow, tau);
-      if (bioOscL) scheduleParam(bioOscL.frequency, carrier, audioNow, tau);
-      if (osc2) scheduleParam(osc2.frequency, carrier+beat, audioNow, tau);
-      if (noiseGain) scheduleParam(noiseGain.gain, 0.012+0.022*nebulaCycleIntensity, audioNow, tau);
-      if (stereoPannerNode) {
-        var panTarget = Math.max(-0.65,Math.min(0.65,gazeSteerX*0.6));
-        gazePanSmoothed += (panTarget-gazePanSmoothed)*0.12;
-        scheduleParam(stereoPannerNode.pan,gazePanSmoothed,audioNow,tau);
-      }
-      if (bioHarmGain) {
-        var blinkAge = blinkEventAt ? Math.max(0,(performance.now()-blinkEventAt)/1000) : 99;
-        var blinkTone = blinkAge<1.4 ? 0.018*(1-blinkAge/1.4) : 0;
-        scheduleParam(bioHarmGain.gain,0.045+blinkTone+irisImpulseStrength*0.025,audioNow,tau);
-      }
-    }
-    if (audioEnabled && htmlAudio && !htmlAudio.paused && !isPaused) {
-      htmlAudio.volume = Math.max(0,Math.min(1,0.52*soundLevel*(0.88+0.12*nebulaCycleIntensity)));
-    }
-  }
-
-  function render() {
-    try {
-    var perfNow = performance.now();
-    if (lastFrameStart && (perfNow - lastFrameStart) < 16.6) {
-      if (!isPaused && !document.hidden) rafId = window.requestAnimationFrame(render);
-      return;
-    }
-    lastFrameStart = perfNow;
-    var now = perfNow;
-    var rawDt = Math.max(0, (now - lastTime) / 1000);
-    // Clamp only extreme stalls; use elapsed time for refresh-rate-independent motion.
-    // Long background suspensions are intentionally not simulated as a huge jump.
-    var safeDt = Math.min(rawDt, 0.050);
-    var dt = safeDt;
-    var timeScale = dt * 60.0;
-    lastTime = now;
-    var frameMs = rawDt * 1000; // диагностический интервал; симуляция использует только safeDt
-    frameDeltaMsEma = frameDeltaMsEma === null ? frameMs : frameDeltaMsEma + 0.15 * (frameMs - frameDeltaMsEma);
-
-    if (!isPaused) {
-      simTime += dt;
-      if (cameraCalibrationDone && autoWordsEnabled && immersionIndex >= 0.50) {
-        autoWordElapsed += dt;
-        if (autoWordElapsed >= 8.5) {
-          autoWordElapsed = 0;
-          autoWordIndex = (autoWordIndex + 1) % autoWordList.length;
-          updateIntentionText(nextAffirmationWord(), true);
-        }
-      }
-    }
-
-    var sessionStage = updateSessionDirector(dt, perfNow);
-    SessionDirector_update(perfNow);
-    maybeSpeakAffirmation(perfNow);
-    var phaseReturn = 0;
-    var phase2to3 = smoothstep(0.42, 0.72, immersionIndex) * (1.0 - phaseReturn);
-    // Ядро не пульсирует: глубина и яркость его свечения не зависят от временных циклов.
-    var purkinjeDim = 1.0;
-    // Однонаправленная скорость туннеля определяется биометрией глаз и мимики.
-    var biometricFlow = 0.12 + 0.55 * immersionIndex + 0.18 * gazeStability + 0.10 * faceCalm +
-      0.95 * tunnelStrength;
-    // Subtle relative iris-landmark modulation. This is NOT a direct pupil measurement;
-    // the true pupil response requires image-based pupil segmentation and calibration.
-    var irisRelativeChange = (eyeTrackingActive && irisProxyBaseline && irisProxyBaseline > 0)
-      ? Math.max(-0.15, Math.min(0.15, eyeIrisSizeSmoothed / irisProxyBaseline - 1)) : 0;
-    var irisMotionFactor = 1 + irisRelativeChange * 0.75;
-    // 11.5-second light cycle: long, smooth bloom followed by a near-velvet trough.
-    var cyclePhase = ((simTime % 11.5) / 11.5) * Math.PI * 2;
-    var cycleWave = 0.5 - 0.5 * Math.cos(cyclePhase);
-    nebulaCycleIntensity = 0.035 + 0.965 * Math.pow(cycleWave, 0.72);
-    if (eyeTrackingActive && Math.abs(irisRelativeChange) > 0.018) {
-      irisImpulseAt = perfNow;
-      irisImpulseStrength = Math.min(1, Math.abs(irisRelativeChange) * 7.5);
-    }
-    irisImpulseStrength *= Math.exp(-safeDt / 0.42);
-    // Five-minute formation, then a stable high-speed vortex flight from minute 5 to 8.
-    // The short easing window avoids a speed jump at the phase boundary.
-    var vortexFlightDrive = smoothstep(300, 315, fixationFlowSeconds);
-    var postRampBoost = 1 + vortexFlightDrive * 1.10;
-    var fixationSpeedBoost = 1 + fixationFlowProgress * 3.8;
-    var gazeDrive = eyeTrackingActive && eyeStableLastSeenAt > 0 && (perfNow - eyeStableLastSeenAt) < 900
-      ? (0.20 + 0.80 * gazeStability) : 0.08;
-    var eyeOpenFactor = eyeTrackingActive && cameraCalibrationDone
-      ? Math.max(0.0, Math.min(1.2, (currentOpenness - 0.14) / Math.max(baseOpenness - 0.14, 0.02)))
-      : 1.0;
-    var rawSteerX = eyeTrackingActive && cameraCalibrationDone ? (eyeGazePositionSmoothed - 0.5) / 0.25 : 0;
-    var rawSteerY = eyeTrackingActive && cameraCalibrationDone ? (eyeGazeYSmoothed - 0.5) / 0.25 : 0;
-    gazeSteerX = Math.max(-1, Math.min(1, Math.abs(rawSteerX) < 0.03 ? 0 : rawSteerX * 1.8));
-    gazeSteerY = Math.max(-1, Math.min(1, Math.abs(rawSteerY) < 0.03 ? 0 : rawSteerY * 1.8));
-    gazeOffCenter = Math.hypot(rawSteerX, rawSteerY);
-    irisEnergy = eyeTrackingActive && cameraCalibrationDone ? Math.max(-1, Math.min(1, (Math.abs(currentIrisRatio-baseIrisRatio)<0.0025 ? 0 : currentIrisRatio-baseIrisRatio)*12)) : 0;
-    var isLookingAtCenter = cameraCalibrationDone && gazeOffCenter < 0.22 && currentOpenness > 0.16;
-    if (!eyeTrackingActive || !cameraCalibrationDone) { gazeOffCenter=1; gazeSteerX=0; gazeSteerY=0; irisEnergy=0; }
-    if (!isLookingAtCenter) {
-      focusHoldTimer = 0; awayTimer += dt;
-      currentSpeed += (0-currentSpeed) * Math.min(1, 0.045*timeScale);
-      if (awayTimer >= 2.8) currentSpeed = 0;
-    } else {
-      if (awayTimer > 0.25) awayTimer = 0;
-      focusHoldTimer += dt;
-      var rampFactor = Math.pow(Math.max(0,Math.min(1,focusHoldTimer/5)),1.6);
-      var MAX_SPEED = 14.5;
-      var targetSpeed = MAX_SPEED * rampFactor * Math.pow(Math.max(0,Math.min(1.15,eyeOpenFactor)),1.3);
-      currentSpeed += (targetSpeed-currentSpeed)*Math.min(1,0.045*timeScale);
-    }
-    var adaptedFlowSpeed = cameraCalibrationDone ? currentSpeed : Math.max(0.025, Math.min(12.0,
-      biometricFlow * bgSpeed * (0.72 + 0.28 * bioFlightEase) * irisMotionFactor *
-      fixationSpeedBoost * postRampBoost * gazeDrive * eyeOpenFactor));
-
-    // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
-    var colorTracking = eyeTrackingActive;
-    var colorEase = 0.05;
-    var gazeEase = 1 - Math.exp(-safeDt / 0.16);
-    eyeGazePositionSmoothed += (eyeGazePositionTarget - eyeGazePositionSmoothed) * gazeEase;
-    eyeGazeYSmoothed += (eyeGazeYTarget - eyeGazeYSmoothed) * gazeEase;
-    eyeIrisSizeSmoothed += (eyeIrisSizeTarget - eyeIrisSizeSmoothed) * gazeEase;
-    var gazeHue = 215 + (eyeGazePositionSmoothed - 0.5) * 140 + (eyeGazeYSmoothed - 0.5) * 70;
-    gazeHue = (gazeHue % 360 + 360) % 360;
-    var gazeColorStrength = colorTracking ? (0.12 + 0.22 * gazeStability) : 0;
-    var blinkPulse = blinkEventAt ? Math.max(0, 1 - (perfNow - blinkEventAt) / 2400) : 0;
-    blinkWaveStrength = Math.max(0,1-(perfNow-blinkWaveAt)/2600);
-    var blinkTension = Math.max(0, Math.min(1, (eyeBlinkCount - 7) / 13));
-    var ringRelax = Math.max(0, Math.min(1, blinkRelaxation * (1 - blinkTension)));
-    var velvetMix = immersionIndex > 0.7 ? smoothstep(0.7, 0.95, immersionIndex) * faceCalm : 0;
-    tunnelSpeedTarget = adaptedFlowSpeed;
-    tunnelSpeed += (tunnelSpeedTarget - tunnelSpeed) * (1 - Math.exp(-safeDt / 0.32));
-    currentTunnelSpeed = tunnelSpeed;
-    if (!isPaused) {
-      var previousTunnelTravel = tunnelTravel;
-      tunnelTravel = (tunnelTravel + currentTunnelSpeed * safeDt) % 1.0;
-      tunnelStep = tunnelTravel - previousTunnelTravel;
-      if (tunnelStep < 0) tunnelStep += 1.0;
-    } else {
-      tunnelStep = 0;
-    }
-    var targetVanishingX = width * (0.5 + (eyeGazePositionSmoothed - 0.5) * 0.16);
-    var targetVanishingY = height * (0.45 + (eyeGazeYSmoothed - 0.5) * 0.12);
-    if (!vanishingX) { vanishingX = targetVanishingX; vanishingY = targetVanishingY; }
-    var vanishingEase = 1 - Math.exp(-safeDt / 0.22);
-    vanishingX += (targetVanishingX - vanishingX) * vanishingEase;
-    vanishingY += (targetVanishingY - vanishingY) * vanishingEase;
-
-    if (!hud.classList.contains('hidden')) {
-      var pName = 'I · Подстройка';
-      if (immersionIndex >= 0.55) pName = 'III · Глубокий поток';
-      else if (immersionIndex >= 0.28) pName = 'II · Фиксация';
-    }
-
-    updateAudioState();
-
-    // Скрытая глубина включается только после длительной устойчивой центральной фиксации.
-    // Камера оценивает стабильность прокси взгляда, а не само периферическое зрение.
-    var fixationFresh = eyeStableLastSeenAt > 0 && (perfNow - eyeStableLastSeenAt) < 900;
-    var heldFor = (eyeTrackingActive && eyeStableSince && fixationFresh) ? Math.max(0, (perfNow - eyeStableSince) / 1000) : 0;
-    // Five-minute progressive build while fixation is held. Short blinks are tolerated;
-    // sustained gaze loss gently releases the build without resetting the whole session.
-    if (eyeTrackingActive && fixationFresh && heldFor > 0) {
-      fixationFlowSeconds += dt * (0.35 + 0.65 * gazeStability);
-      fixationFlowLostAt = 0;
-    } else {
-      if (!fixationFlowLostAt) fixationFlowLostAt = perfNow;
-      if (perfNow - fixationFlowLostAt > 1200) {
-        fixationFlowSeconds = Math.max(0, fixationFlowSeconds - dt * 0.22);
-      }
-    }
-    fixationFlowProgress = smoothstep(0, 300, fixationFlowSeconds);
-    // Three timed visual chapters: formation (0–5 min), fast vortex (5–8 min),
-    // then free cosmic drift after a soft transition flash at minute eight.
-    var vortexFormation = smoothstep(0, 300, fixationFlowSeconds);
-    var vortexFlight = smoothstep(300, 315, fixationFlowSeconds);
-    var cosmicCalm = smoothstep(480, 510, fixationFlowSeconds);
-    var transitionFlash = Math.exp(-Math.pow((fixationFlowSeconds - 480) / 2.8, 2));
-    var particleMotionScale = 1 - 0.78 * cosmicCalm;
-    var focalDepthScale = 1 - 0.48 * vortexFormation + 0.38 * cosmicCalm;
-
-    // Calculate the fixation point only after the phase scale has been updated.
-    // Keeping this after the timing block prevents NaN coordinates on every frame.
-    var screenCenterX = width * 0.5;
-    var screenCenterY = height * 0.5;
-    var fixationX = screenCenterX + (vanishingX - screenCenterX) * focalDepthScale;
-    var fixationY = screenCenterY + (vanishingY - screenCenterY) * focalDepthScale;
-    var cx = fixationX;
-    var cy = fixationY;
-    var minDim = Math.min(width, height);
-    var maxDim = Math.max(width, height);
-    var diagHalf = Math.sqrt(cx * cx + cy * cy);
-
-    var fixationConfidence = eyeTrackingActive && fixationFresh
-      ? Math.max(0, Math.min(1, 0.28 + gazeStability * 0.72)) : 0;
-    var tunnelTarget = fixationConfidence * Math.max(fixationFlowProgress, immersionIndex * 0.72);
-    var tunnelTau = tunnelTarget > tunnelStrength ? 1.65 : 2.40;
-    tunnelStrength += (tunnelTarget - tunnelStrength) * (1 - Math.exp(-dt / tunnelTau));
-
-    // Reference-matched star tunnel: pure 3D particle projection, no drawn
-    // rings, circles, spirals, shells, haze sprites or 2D tunnel ornaments.
-    var canvasRenderStart = performance.now();
-    var screenCenterX = width * 0.5;
-    var screenCenterY = height * 0.5;
-    var minDim = Math.min(width, height);
-    var maxDim = Math.max(width, height);
-    var parallaxX = (eyeGazePositionSmoothed - 0.5) * minDim * 0.045;
-    var parallaxY = (eyeGazeYSmoothed - 0.5) * minDim * 0.045;
-    var parallaxEase = 1 - Math.exp(-safeDt / 0.24);
-    if (!(starCenterX > 0)) starCenterX = screenCenterX;
-    if (!(starCenterY > 0)) starCenterY = screenCenterY;
-    starCenterX += (screenCenterX + parallaxX - starCenterX) * parallaxEase;
-    starCenterY += (screenCenterY + parallaxY - starCenterY) * parallaxEase;
-    var cx = starCenterX;
-    var cy = starCenterY;
-    cloudX = cx;
-    cloudY = cy;
-    cloudRadius = Math.max(8, minDim * 0.11);
-    var desiredShellX = cloudX + gazeSteerX * minDim * 0.12;
-    var desiredShellY = cloudY + gazeSteerY * minDim * 0.12;
-    if (!shellX) { shellX=desiredShellX; shellY=desiredShellY; }
-    shellX += (desiredShellX-shellX)*Math.min(1,0.18*timeScale);
-    shellY += (desiredShellY-shellY)*Math.min(1,0.18*timeScale);
-    var shellOpen = Math.max(0.15,Math.min(1.25,eyeOpenFactor));
-    shellRadiusX = baseShellRadius*(1+(1-Math.max(0.2,Math.min(1,eyeOpenFactor)))*0.28)*centerScale;
-    shellRadiusY = baseShellRadius*shellOpen*centerScale;
-    var pupilRadius = basePupilRadius*Math.max(0.5,Math.min(1.8,1+irisEnergy*0.65))*centerScale;
-    var pupilX = shellX + gazeSteerX*(shellRadiusX*0.22);
-    var pupilY = shellY + gazeSteerY*(shellRadiusY*0.22);
-    var targetCenterScale = currentOpenness < 0.16 ? 0.55 : 1.0;
-    centerScale += (targetCenterScale - centerScale) * (1 - Math.exp(-safeDt / 0.32));
-    var effectiveRadius = cloudRadius * centerScale;
-    var fixationX = screenCenterX;
-    var fixationY = screenCenterY;
-    var fixationFresh = eyeStableLastSeenAt > 0 && (perfNow - eyeStableLastSeenAt) < 900;
-    var fixationConfidence = eyeTrackingActive && fixationFresh ? gazeStability : 0;
-    var stillnessDrive = Math.max(0, Math.min(1, fixationConfidence));
-    var irisDepthBoost = Math.max(0, Math.min(1, irisRelativeChange / 0.15));
-    var speedEase = 1 - Math.exp(-safeDt / 0.42);
-    var highSpeedGate = smoothstep(0.55, 1.0, fixationFlowProgress) * vortexFlight;
-    var starSpeedTarget = (7 + adaptedFlowSpeed * 235) * (0.16 + 1.18 * stillnessDrive);
-    var epochSpeed = sessionStage.minutes < 3 ? 0.82 + 0.18*smoothstep(0,3,sessionStage.minutes) : (sessionStage.minutes < 7 ? 1.10 : (sessionStage.minutes < 12 ? 1.22 : (sessionStage.minutes < 14.25 ? 0.72 : 0.72*(1-sessionStage.exit))));
-    starSpeedTarget *= epochSpeed;
-    starSpeedTarget *= 1 + highSpeedGate * 1.55;
-    starSpeedTarget *= 1 + Math.max(0, irisRelativeChange) * 1.8;
-    if (!fixationFresh) starSpeedTarget *= 0.28;
-    starFlightSpeed += (starSpeedTarget - starFlightSpeed) * (1 - Math.exp(-safeDt / (0.20 + 0.22 * (1-stillnessDrive))));
-    var streakLength = Math.max(0.65, starFlightSpeed * (0.022 + 0.11 * stillnessDrive));
-    streakLength *= 1 + irisDepthBoost * 0.72;
-
-    ctx.fillStyle = '#030108';
-    ctx.fillRect(0, 0, width, height);
-    // Drifting volumetric nebulae: soft gradient fields, never geometric tunnel rings.
-    var nebulaAlpha = 0.10 + 0.34 * nebulaCycleIntensity;
-    var nebulaDrift = simTime * 0.018;
-    var inspectCosmos = cameraCalibrationDone && (awayTimer > 1.5 || currentSpeed < 2.0);
-    var lookX = safeW * 0.5 + gazeSteerX * (safeW * 0.42);
-    var lookY = safeH * 0.5 + gazeSteerY * (safeH * 0.42);
-    var microPulse = 1.0 + 0.11 * Math.sin(simTime * 2.4);
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    // 52 volumetric clouds travel through the curved 3D corridor; no static blobs.
-    for (var nc=0; nc<nebulaClouds.length; nc++) {
-      var cloud3=nebulaClouds[nc];
-      if (!isPaused) cloud3.z -= (starFlightSpeed*0.22+2.5)*safeDt;
-      if (cloud3.z < 24) { cloud3.z=780+Math.random()*260; var ca=Math.random()*Math.PI*2, cr=100+Math.random()*420; cloud3.x=Math.cos(ca)*cr; cloud3.y=Math.sin(ca)*cr; }
-      var cz=Math.max(24,cloud3.z), cfov=minDim*0.72;
-      var cp= tunnelTravel*0.00042 + cz*0.0022;
-      var cax=Math.sin(cp*.72)*minDim*.105+Math.sin(cp*1.61)*minDim*.035;
-      var cay=Math.cos(cp*.61)*minDim*.082;
-      var caa=cp*.02618;
-      var cxx=cloud3.x*Math.cos(caa)-cloud3.y*Math.sin(caa);
-      var cyy=cloud3.x*Math.sin(caa)+cloud3.y*Math.cos(caa);
-      var cpx=(cxx/cz)*cfov+cx+cax*(1-cz/1100);
-      var cpy=(cyy/cz)*cfov+cy+cay*(1-cz/1100);
-      var crad=Math.max(8,Math.min(minDim*.42,cloud3.radius*cfov/cz));
-      var cdepth=Math.max(0,Math.min(1,1-cz/1000));
-      var cloudDistance = Math.hypot(cpx-lookX, cpy-lookY);
-      var cloudSelected = inspectCosmos && cloudDistance < 160;
-      var responseTargetX = cloudSelected ? ((lookX-cpx) / Math.max(1,cloudDistance)) * 4.0 : 0;
-      var responseTargetY = cloudSelected ? ((lookY-cpy) / Math.max(1,cloudDistance)) * 4.0 : 0;
-      var responseEase = Math.min(1, 0.055 * timeScale);
-      cloud3.responseX += (responseTargetX-cloud3.responseX)*responseEase;
-      cloud3.responseY += (responseTargetY-cloud3.responseY)*responseEase;
-      var responseScaleTarget = cloudSelected ? microPulse : 1.0;
-      cloud3.responseScale += (responseScaleTarget-cloud3.responseScale)*responseEase;
-      var responseAlphaTarget = cloudSelected ? 1.22 : 1.0;
-      cloud3.responseAlpha += (responseAlphaTarget-cloud3.responseAlpha)*responseEase;
-      cpx += cloud3.responseX; cpy += cloud3.responseY;
-      crad *= cloud3.responseScale;
-      var caAlpha=cloud3.alpha*(.24+cdepth*.85)*(.22+.78*nebulaCycleIntensity)*(1+irisImpulseStrength*.65)*cloud3.responseAlpha;
-      var nebulaSprite = nebulaSprites[nc % 3];
-      ctx.globalAlpha = Math.max(0.02, Math.min(0.42, caAlpha * 2.4));
-      ctx.drawImage(nebulaSprite, cpx-crad, cpy-crad, crad*2, crad*2);
-    }
-    ctx.globalAlpha = 1;
-    ctx.restore();
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    var desiredCount = 1400;
-    while (particles.length < desiredCount) particles.push(createParticle(true));
-    while (particles.length > desiredCount) particles.pop();
-    var fov = minDim * 0.92;
-    var maxTail = Math.min(420, streakLength);
-    var colorBoost = irisDepthBoost * 0.30;
-    for (var i = 0; i < particles.length; i++) {
-      var p = particles[i];
-      if (!isPaused) p.z -= starFlightSpeed * safeDt;
-      if (p.z <= 2.0 || !isFinite(p.z)) {
-        var spawnAngle = Math.random() * Math.PI * 2;
-        var spawnLocalX = Math.cos(spawnAngle) * Math.max(1, shellRadiusX) * (1000.0 / Math.max(1, fov)) * (0.98 + Math.random() * 0.10);
-        var spawnLocalY = Math.sin(spawnAngle) * Math.max(1, shellRadiusY) * (1000.0 / Math.max(1, fov)) * (0.98 + Math.random() * 0.10);
-        var spawnCos = Math.cos(eyeRoll || 0), spawnSin = Math.sin(eyeRoll || 0);
-        p.x3d = spawnLocalX * spawnCos - spawnLocalY * spawnSin;
-        p.y3d = spawnLocalX * spawnSin + spawnLocalY * spawnCos;
-        p.angle = spawnAngle;
-        p.worldRadius = Math.hypot(p.x3d, p.y3d);
-        p.z = 1000.0;
-        p.resetPrev = true;
-        p.lastX = null; p.lastY = null;
-      }
-      var z = Math.max(2.0, p.z);
-      var popOutFactor = z < 140.0 ? Math.pow((140.0-z)/140.0,2.0) : 0.0;
-      var effectiveFov = fov * (1.0 + popOutFactor * 0.90);
-      var targetWorldRadius = effectiveRadius * (1000.0 / Math.max(1, fov)) * (0.98 + 0.12 * p.streamWeight);
-      p.worldRadius += (targetWorldRadius - p.worldRadius) * Math.min(1, safeDt * 2.0);
-      var pAngle = Math.atan2(p.y3d, p.x3d);
-      p.x3d = Math.cos(pAngle) * p.worldRadius;
-      p.y3d = Math.sin(pAngle) * p.worldRadius;
-      var tailZ = Math.min(maxTail, Math.max(0.8, starFlightSpeed * 0.035));
-      var prevZ = z + tailZ;
-      var vortexAngle = 0.026 * (0.35 + (1 - Math.min(1, z / 1000))) * (stillnessDrive + 0.18);
-      var vx = p.x3d * Math.cos(vortexAngle) - p.y3d * Math.sin(vortexAngle);
-      var vy = p.x3d * Math.sin(vortexAngle) + p.y3d * Math.cos(vortexAngle);
-      var ridePhase = tunnelTravel*0.00042 + z*0.0022;
-      var axisX = Math.sin(ridePhase*0.72)*minDim*0.105 + Math.sin(ridePhase*1.61)*minDim*0.035;
-      var axisY = Math.cos(ridePhase*0.61)*minDim*0.082;
-      var spiral = ridePhase*0.02618; // 1.5 degrees per normalized travel unit
-      var curveX = vx*Math.cos(spiral)-vy*Math.sin(spiral);
-      var curveY = vx*Math.sin(spiral)+vy*Math.cos(spiral);
-      var sx = (curveX / z) * effectiveFov + cx + axisX*(1-z/1100);
-      var sy = (curveY / z) * effectiveFov + cy + axisY*(1-z/1100);
-      var px = (curveX / prevZ) * fov + cx + axisX*(1-prevZ/1100);
-      var py = (curveY / prevZ) * fov + cy + axisY*(1-prevZ/1100);
-      if (!isFinite(sx) || !isFinite(sy) || !isFinite(px) || !isFinite(py)) {
-        particles[i] = createParticle(true);
-        continue;
-      }
-      var depth = Math.max(0, Math.min(1, 1 - z / 1000));
-      // Five depth bands create a restrained multi-plane parallax response.
-      var parallaxBand = Math.min(4, Math.floor(depth * 5));
-      var parallaxDepth = (parallaxBand - 2) * 0.004;
-      sx += gazeSteerX * minDim * parallaxDepth;
-      sy += gazeSteerY * minDim * parallaxDepth;
-      var starDistanceToLook = Math.hypot(sx-lookX, sy-lookY);
-      var starSelected = inspectCosmos && starDistanceToLook < 160;
-      var starResponseX = starSelected ? ((lookX-sx)/Math.max(1,starDistanceToLook))*3.5 : 0;
-      var starResponseY = starSelected ? ((lookY-sy)/Math.max(1,starDistanceToLook))*3.5 : 0;
-      if (p.microX === undefined) { p.microX=0; p.microY=0; }
-      var starResponseEase = Math.min(1, 0.055*timeScale);
-      p.microX += (starResponseX-p.microX)*starResponseEase;
-      p.microY += (starResponseY-p.microY)*starResponseEase;
-      sx += p.microX; sy += p.microY;
-      var nearBoost = 0.22 + depth * 1.25;
-      var streamWave = 0.34 + 0.66 * (0.5 + 0.5 * Math.sin(p.streamPhase + p.z * 0.010));
-      var alpha = Math.min(0.90, p.baseAlpha * (0.075 + depth * 0.66) *
-        (0.58 + stillnessDrive * 0.62) * streamWave * p.streamWeight * (0.10 + 0.90 * nebulaCycleIntensity) * (1 + irisImpulseStrength * 0.38) * (starSelected ? 1.22 : 1.0));
-      var widthLine = Math.max(0.34, p.baseWidth * (0.38 + depth * 1.55) *
-        (0.48 + highSpeedGate * 1.05) * (0.72 + streamWave * 0.28));
-      var hue = p.hue;
-      if (sessionStage.minutes < 3) hue = 34 + p.streamWeight*34 + p.hue*0.12;
-      else if (sessionStage.minutes < 7) hue = 268 + (p.hue%34);
-      else if (sessionStage.minutes < 12) hue = 278 + (p.hue%42);
-      else hue = 220 + (p.hue%55);
-      if (sessionStage.exit > 0) hue = lerp(hue, 42, sessionStage.exit);
-      if (irisDepthBoost > 0.02 && hue > 235) hue = Math.min(292, hue + irisDepthBoost * 10);
-      var sat = Math.min(92, p.sat + colorBoost * 30);
-      var light = Math.min(100, p.lum + depth * 12);
-      var insideNow = sx >= -50 && sx <= safeW+50 && sy >= -50 && sy <= safeH+50;
-      var insidePrev = px >= -50 && px <= safeW+50 && py >= -50 && py <= safeH+50;
-      if (p.resetPrev) { p.lastX=sx; p.lastY=sy; p.resetPrev=false; continue; }
-      if (!insideNow && !insidePrev) continue;
-      var shellRayDistance = Math.hypot(sx-shellX, sy-shellY);
-      if (shellRayDistance < 132 && depth > 0.18) {
-        ctx.save();
-        ctx.globalAlpha = Math.min(0.18, alpha * (1-shellRayDistance/132) * 0.22);
-        ctx.strokeStyle = 'rgba(190,170,255,0.55)';
-        ctx.lineWidth = Math.max(0.35,widthLine*0.72);
-        ctx.beginPath(); ctx.moveTo(sx,sy);
-        ctx.lineTo(shellX+(sx-shellX)*0.24,shellY+(sy-shellY)*0.24);
-        ctx.stroke(); ctx.restore();
-      }
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(sx, sy);
-      ctx.strokeStyle = 'hsla(' + hue.toFixed(1) + ',' + sat.toFixed(0) + '%,' + light.toFixed(0) + '%,' + alpha.toFixed(3) + ')';
-      ctx.lineWidth = widthLine;
-      ctx.stroke();
-      // Distant stars remain tiny pinpoints; fast/near stars become streaks.
-      if (starFlightSpeed < 28 || depth < 0.035) {
-        ctx.fillStyle = 'rgba(225,240,255,' + Math.min(0.82, alpha * 0.72).toFixed(3) + ')';
-        ctx.fillRect(sx - 0.55, sy - 0.55, 1.1, 1.1);
-      }
-    }
-    ctx.restore();
-
-    // Eye-mirror: cached soft shell and pupil sprites follow calibrated gaze.
-    // The textures are pre-rendered; no gradients or geometry are created per frame.
-    if (focalGlowSprite && focalBodySprite && cameraCalibrationDone) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = 0.22 + 0.28 * Math.max(0, Math.min(1, eyeOpenFactor));
-      ctx.drawImage(focalGlowSprite, shellX-shellRadiusX*2.8, shellY-shellRadiusY*3.1, shellRadiusX*5.6, shellRadiusY*6.2);
-      ctx.globalAlpha = 0.78;
-      ctx.drawImage(focalBodySprite, shellX-shellRadiusX, shellY-shellRadiusY, shellRadiusX*2, shellRadiusY*2);
-      ctx.globalAlpha = 0.92;
-      ctx.drawImage(focalBodySprite, pupilX-pupilRadius, pupilY-pupilRadius, pupilRadius*2, pupilRadius*2);
-      ctx.restore();
-    }
-
-    // Golden focal planet: a shaded radial-gradient body, not tunnel geometry.
-    // Stable fixation brings it closer; gaze drift gently returns it to depth.
-    var planetTarget = 4.2 + stillnessDrive * 7.8 + vortexFlight * 1.8;
-    if (!fixationFresh) planetTarget = 3.8;
-    planetTarget = lerp(planetTarget, 6.0, sessionStage.exit);
-    if (typeof planetScaleSmoothed === 'undefined') planetScaleSmoothed = planetTarget;
-    planetScaleSmoothed += (planetTarget - planetScaleSmoothed) * (1 - Math.exp(-safeDt / planetInertia));
-    var planetR = planetScaleSmoothed;
-    var pupilGold = Math.max(0, Math.min(1, irisDepthBoost));
-    planetR *= centerScale;
-    ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    ctx.drawImage(focalGlowSprite, screenCenterX-planetR*6, screenCenterY-planetR*6, planetR*12, planetR*12);
-    ctx.drawImage(focalBodySprite, screenCenterX-planetR, screenCenterY-planetR, planetR*2, planetR*2);
-    ctx.restore();
-    // A blink triggers one expanding, low-contrast golden-violet energy wave.
-    if (blinkPulse > 0.015) {
-      var waveRadius = Math.max(width, height) * (0.16 + 0.84 * (1 - blinkPulse));
-      ctx.save(); ctx.globalCompositeOperation='lighter'; ctx.globalAlpha = blinkPulse;
-      ctx.drawImage(blinkWaveSprite, screenCenterX-waveRadius, screenCenterY-waveRadius, waveRadius*2, waveRadius*2);
-      ctx.restore();
-    }
-    // Tiny steady warm-white focal glint remains visible at the planet's center.
-    ctx.save(); ctx.globalCompositeOperation='source-over';
-    ctx.fillStyle='rgba(255,251,239,0.98)'; ctx.fillRect(screenCenterX-0.8,screenCenterY-0.8,1.6,1.6); ctx.restore();
-
-    // Compact developer feedback: each biometric channel has its own visual zone.
-    if (colorChannelStatus) {
-      var coreLabel = gazeStability > 0.55 ? 'Индиго' : 'Сталь';
-      var ringLabel = blinkTension > 0.35 ? 'Сирень' : (ringRelax > 0.48 ? 'Изумруд' : 'Нейтральный');
-      var blinkLabel = blinkPulse > 0.05 ? 'Золото' : (blinkTension > 0.35 ? 'Напряжение' : 'Спокойно');
-      var fogLabel = velvetMix > 0.18 ? 'Бархат' : (eyeGazePositionSmoothed < 0.38 ? 'Сапфир' : (eyeGazePositionSmoothed > 0.62 ? 'Аметист' : 'Бирюза'));
-      colorChannelStatus.textContent = 'Ядро: ' + coreLabel + ' · Кольца: ' + ringLabel + ' · Моргание: ' + blinkLabel + ' · Туман: ' + fogLabel;
-    }
-
-    frameRenderMs = performance.now() - canvasRenderStart; // canvas cost; cadence is tracked separately
-    if (userIntention.length > 0) {
-      var textAge = Math.max(0, simTime - intentionSetTime);
-      var textCycleAge = textAge % 8.5;
-      var textFadeIn = smoothstep(0.0, 3.25, textCycleAge);
-      var textFadeOut = 1.0 - smoothstep(5.25, 8.5, textCycleAge);
-      var biometricGate = smoothstep(0.46, 0.50, immersionIndex);
-      var blinkSoftening = 1.0 - 0.16 * blinkPulse;
-      var immersionSoftening =
-        1.0 - 0.30 * smoothstep(0.50, 0.90, immersionIndex);
-      var finalTextOpacity = jndContrast <= 0 ? 0 :
-        textFadeIn * textFadeOut * Math.max(0.35, biometricGate) * Math.max(0.35,jndContrast) * blinkSoftening * immersionSoftening * 0.48;
-      var textEase = 1.0 - Math.exp(-Math.max(0.001, dt) / 0.22);
-      textOpacitySmoothed += (finalTextOpacity - textOpacitySmoothed) * textEase;
-      paraLayer.style.opacity = textOpacitySmoothed.toFixed(4);
-      var textScale = 0.90 + 0.15 * smoothstep(0, 5.25, textCycleAge);
-      paraLayer.style.transform = 'translate(-50%, 0) scale(' + textScale.toFixed(3) + ')';
-      paraLayer.style.visibility = textOpacitySmoothed > 0.005 ? 'visible' : 'hidden';
-    } else {
-      textOpacitySmoothed += (0 - textOpacitySmoothed) * (1.0 - Math.exp(-Math.max(0.001, dt) / 0.22));
-      paraLayer.style.opacity = textOpacitySmoothed.toFixed(4);
-      paraLayer.style.visibility = textOpacitySmoothed > 0.005 ? 'visible' : 'hidden';
-    }
-
-    renderMsEma = renderMsEma === null ? frameRenderMs : renderMsEma + 0.20 * (frameRenderMs - renderMsEma);
-    updateDynamicQuality(performance.now(), frameRenderMs);
-    renderHudDiagnostics(frameDeltaMsEma > 0 ? 1000 / frameDeltaMsEma : 0, renderMsEma);
-    if (!isPaused && !document.hidden) rafId = window.requestAnimationFrame(render);
-  
-    } catch (e) {
-      console.error('PORTA ABYSSI render loop error:', e);
-      if (!isPaused && !document.hidden) rafId = window.requestAnimationFrame(render);
-    }
-  }
-
-  function updateIntentionText(val, skipSave) {
-    var trimmed = val.trim();
-    if (!autoWordsEnabled) manualIntention = trimmed;
-    if (trimmed !== userIntention) {
-      userIntention = trimmed;
-      intentionSetTime = simTime;
-    }
-    paraLayer.textContent = userIntention;
-  
-  paraLayer.style.fontSize = customFontSize + 'px';
-    if (!skipSave) saveSettings();
-  }
-
-  function setAutoWords(enabled, fromTyping) {
-    autoWordsEnabled = !!enabled;
-    var b = document.getElementById('btn-auto-words');
-    if (autoWordsEnabled) {
-      if (!fromTyping) manualIntention = userIntention;
-      autoWordIndex = 0; autoWordElapsed = 0;
-      updateIntentionText(nextAffirmationWord(), true);
-      b.textContent = 'АВТОСЛОВА: ВКЛ'; b.classList.add('active'); b.setAttribute('aria-pressed', 'true');
-    } else {
-      b.textContent = 'АВТОСЛОВА: ВЫКЛ'; b.classList.remove('active'); b.setAttribute('aria-pressed', 'false');
-      if (!fromTyping) { inpIntention.value = manualIntention; updateIntentionText(manualIntention, true); }
-    }
-  }
-  document.getElementById('btn-auto-words').addEventListener('click', function(e) {
-    e.stopPropagation(); setAutoWords(!autoWordsEnabled, false); scheduleHudHide();
-  });
-
-  inpIntention.addEventListener('input', function() {
-    if (autoWordsEnabled) setAutoWords(false, true);
-    manualIntention = inpIntention.value.trim();
-    updateIntentionText(inpIntention.value, false);
-    scheduleHudHide();
-  });
-
-  btnClearInt.addEventListener('click', function(e) {
-    e.stopPropagation();
-    if (autoWordsEnabled) setAutoWords(false, true);
-    manualIntention = '';
-    inpIntention.value = '';
-    updateIntentionText('', false);
-  });
-
-  var chips = document.querySelectorAll('.preset-chip');
-  for (var c = 0; c < chips.length; c++) {
-    chips[c].addEventListener('click', function(e) {
-      e.stopPropagation();
-      var txt = this.getAttribute('data-text') || '';
-      if (autoWordsEnabled) setAutoWords(false, true);
-      manualIntention = txt;
-      inpIntention.value = txt;
-      updateIntentionText(txt, false);
-      scheduleHudHide();
+  for (let i = 0; i < 280; i++) {
+    deepStarClusters.push({
+      x: (Math.random() - .5) * 2600,
+      y: (Math.random() - .5) * 2600,
+      z: 250 + Math.random() * 950,
+      size: .55 + Math.random() * 1.45,
+      alpha: .35 + Math.random() * .55,
+      hue: 200 + Math.random() * 95,
+      phase: Math.random() * Math.PI * 2
     });
   }
+}
 
-  function scheduleHudHide() {
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(function() {
-      if (document.activeElement !== inpIntention) {
-        hud.classList.add('hidden');
-      }
-    }, 4000);
+seedDeepStarClusters();
+
+/* =========================================
+   MIDGROUND NEBULAE
+========================================= */
+
+const nebulaClouds = [];
+
+for (let i = 0; i < 45; i++) {
+  nebulaClouds.push({
+    x: (Math.random() - .5) * 850,
+    y: (Math.random() - .5) * 850,
+    z: 30 + Math.random() * 950,
+    radius: 25 + Math.random() * 80,
+    alpha: .08 + Math.random() * .12,
+    hue: 220 + Math.random() * 90
+  });
+}
+
+/* =========================================
+   BREATHING CLOUD SPRITES
+========================================= */
+
+function createNebulaSprite(size) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d");
+
+  const gradient = g.createRadialGradient(
+    size/2, size/2, 0,
+    size/2, size/2, size/2
+  );
+
+  gradient.addColorStop(0, "rgba(130,100,255,.20)");
+  gradient.addColorStop(.35, "rgba(75,90,210,.12)");
+  gradient.addColorStop(.72, "rgba(50,65,160,.035)");
+  gradient.addColorStop(1, "rgba(0,0,0,0)");
+
+  g.fillStyle = gradient;
+  g.fillRect(0,0,size,size);
+
+  return c;
+}
+
+const nebulaSprites = [
+  createNebulaSprite(256),
+  createNebulaSprite(256),
+  createNebulaSprite(256)
+];
+
+/* =========================================
+   FOCAL CORE SPRITES
+========================================= */
+
+function createCoreSprite(size, color, strength) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d");
+
+  const gradient = g.createRadialGradient(
+    size/2,size/2,0,
+    size/2,size/2,size/2
+  );
+
+  gradient.addColorStop(0, "rgba(255,255,255,"+strength+")");
+  gradient.addColorStop(.08, color);
+  gradient.addColorStop(.35, "rgba(105,90,230,.16)");
+  gradient.addColorStop(1, "rgba(0,0,0,0)");
+
+  g.fillStyle = gradient;
+  g.fillRect(0,0,size,size);
+
+  return c;
+}
+
+const focalGlowSprite = createCoreSprite(
+  256,"rgba(150,120,255,.30)",.65
+);
+
+const focalBodySprite = createCoreSprite(
+  256,"rgba(185,165,255,.65)",.9
+);
+
+const blinkWaveSprite = createCoreSprite(
+  512,"rgba(120,180,255,.16)",.4
+);
+
+/* =========================================
+   MATHEMATICAL HELPERS
+========================================= */
+
+function clamp(v,min,max) {
+  return Math.max(min,Math.min(max,v));
+}
+
+function lerp(a,b,t) {
+  return a+(b-a)*t;
+}
+
+function smoothstep(a,b,x) {
+  const t = clamp((x-a)/(b-a),0,1);
+  return t*t*(3-2*t);
+}
+
+/* =========================================
+   AFFIRMATION SYSTEM
+========================================= */
+
+const affirmations = [
+  "Глубокий покой",
+  "Ясность и лёгкость",
+  "Свобода внутри",
+  "Я спокоен",
+  "Я присутствую",
+  "Внутренняя тишина",
+  "Я отпускаю напряжение"
+];
+
+let affirmationIndex = 0;
+let affirmationTimer = 0;
+
+function updateAffirmation(dt) {
+  affirmationTimer += dt;
+
+  if (affirmationTimer >= 8.5) {
+    affirmationTimer = 0;
+    affirmationIndex =
+      (affirmationIndex + 1) % affirmations.length;
+
+    paraLayer.textContent =
+      affirmations[affirmationIndex];
   }
 
-  function toggleHud(e) {
-    if (hud.contains(e.target)) {
-      scheduleHudHide();
-      return;
-    }
-    if (hud.classList.contains('hidden')) {
-      hud.classList.remove('hidden');
-      scheduleHudHide();
-    } else {
-      hud.classList.add('hidden');
-    }
-  }
+  const phase = affirmationTimer;
 
-  document.addEventListener('click', toggleHud, false);
+  const fadeIn = smoothstep(0,3.25,phase);
+  const fadeOut = 1-smoothstep(5.25,8.5,phase);
 
+  paraLayer.style.opacity =
+    (fadeIn*fadeOut*.55).toFixed(3);
+}
 
-  btnWords.addEventListener('click', function(e) {
-    e.stopPropagation();
-    intentionBox.hidden = !intentionBox.hidden;
-    btnWords.setAttribute('aria-expanded', String(!intentionBox.hidden));
-    if (!intentionBox.hidden) inpIntention.focus();
-    else { inpIntention.blur(); scheduleHudHide(); }
-  });
+/* =========================================
+   CAMERA INTERFACE
+========================================= */
 
-  btnToggle.addEventListener('click', function(e) {
-    e.stopPropagation();
-    isPaused = !isPaused;
-    if (isPaused) pauseSessionClock(performance.now());
-    else {
-      if (sessionProgress >= 1) {
-        activeSessionDuration = 0; sessionResumeAt = 0; sessionClockStarted = false;
-        sessionProgress = 0; simTime = 0; planetScaleSmoothed = 4.2;
+async function startCamera() {
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: "user",
+        width: {ideal: 640},
+        height: {ideal: 480},
+        frameRate: {ideal: 30,max:30}
       }
-      resumeSessionClock(performance.now());
-    }
-    btnToggle.textContent = isPaused ? 'Старт' : 'Пауза';
-    if (isPaused) {
-      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      cancelEyeInferenceSchedule();
-      btnToggle.classList.remove('active');
-      btnToggle.title = 'Сеанс приостановлен.';
-      if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch(e) {} }
-      if (paVoiceElement && !paVoiceElement.paused) paVoiceElement.pause();
-      if (audioEnabled && htmlAudio && !htmlAudio.paused) {
-        try { htmlAudio.pause(); } catch (e) {}
-      }
-      if (audioEnabled && audioCtx && masterGain && audioCtx.state === 'running') {
-        var pauseNow = audioCtx.currentTime;
-        masterGain.gain.cancelScheduledValues(pauseNow);
-        masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), pauseNow);
-        masterGain.gain.exponentialRampToValueAtTime(0.0001, pauseNow + 0.35);
-        if (audioSuspendTimer) clearTimeout(audioSuspendTimer);
-        audioSuspendTimer = setTimeout(function() {
-          audioSuspendTimer = 0;
-          if (isPaused && audioEnabled && audioCtx && audioCtx.state === 'running') audioCtx.suspend().catch(function() {});
-        }, 420);
-      }
-    } else {
-      if (audioSuspendTimer) { clearTimeout(audioSuspendTimer); audioSuspendTimer = 0; }
-      btnToggle.title = 'Сеанс запущен.';
-      btnToggle.classList.add('active');
-      lastTime = performance.now();
-      if (!rafId && !document.hidden) rafId = requestAnimationFrame(render);
-      scheduleEyeInference();
-      if (audioEnabled && htmlAudio && htmlAudio.paused) {
-        var sessionResume = htmlAudio.play();
-        if (sessionResume && typeof sessionResume.catch === 'function') {
-          sessionResume.catch(function() {
-            setAudioButton('Звук: нажмите', false);
-            showAudioDiagnostic('Не удалось возобновить HTML Audio после паузы. Нажмите «Звук».');
-          });
-        }
-      }
-      if (audioEnabled && audioCtx && masterGain) {
-        if (audioSuspendTimer) { clearTimeout(audioSuspendTimer); audioSuspendTimer = 0; }
-        var resumePromiseFromPause = (audioCtx.state === 'suspended') ? audioCtx.resume() : Promise.resolve();
-        resumePromiseFromPause.then(function() {
-          if (!isPaused && audioEnabled && audioCtx && masterGain && audioCtx.state === 'running') {
-            var resumeNow = audioCtx.currentTime;
-            masterGain.gain.cancelScheduledValues(resumeNow);
-            masterGain.gain.setValueAtTime(Math.max(0.0001, masterGain.gain.value), resumeNow);
-            masterGain.gain.linearRampToValueAtTime(soundLevel, resumeNow + 0.85);
-          }
-        }).catch(function() {});
-      }
-    }
-  });
-
-
-
-  var voiceFileInput=document.getElementById('pa-voice-file');
-  paVoiceElement=document.getElementById('pa-voice-audio');
-  if(voiceFileInput && paVoiceElement) voiceFileInput.addEventListener('change',function(){
-    if(paVoiceFileUrl) URL.revokeObjectURL(paVoiceFileUrl);
-    var f=this.files && this.files[0];
-    if(!f){paVoiceFileUrl=null;paVoiceElement.removeAttribute('src');return;}
-    if(!/audio\/(mpeg|mp4|wav|x-wav)/i.test(f.type) && !/\.(mp3|m4a|wav)$/i.test(f.name)){this.value='';return;}
-    paVoiceFileUrl=URL.createObjectURL(f); paVoiceElement.src=paVoiceFileUrl; paVoiceElement.load();
-    scheduleHudHide();
-  });
-
-  btnCamera.addEventListener('click', function(e) {
-    e.stopPropagation();
-    eyeAdaptationEnabled = true;
-    if (eyeTrackingActive || eyeCameraStream || eyeModelLoading) stopEyeTracking();
-    else startEyeTracking();
-    scheduleHudHide();
-  });
-
-  btnAudio.addEventListener('click', function(e) {
-    e.stopPropagation();
-    toggleAudio();
-    if (!audioEnabled) disableWakeLock();
-    scheduleHudHide();
-  });
-
-  btnAudioTest.addEventListener('click', function(e) {
-    e.stopPropagation();
-    testAudioOutput();
-  });
-
-
-
-
-  document.addEventListener('visibilitychange', function() {
-    if (document.hidden) {
-      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
-      cancelEyeInferenceSchedule();
-    } else if (!isPaused) {
-      lastTime = performance.now();
-      if (!rafId) rafId = requestAnimationFrame(render);
-      scheduleEyeInference();
-    }
-  });
-
-  window.addEventListener('pagehide', stopEyeTracking);
-
-  if (diagToggle && diagPanel) {
-    diagToggle.addEventListener('click', function(e) {
-      e.preventDefault(); e.stopPropagation();
-      diagPanel.hidden = !diagPanel.hidden;
-      diagToggle.setAttribute('aria-expanded', String(!diagPanel.hidden));
     });
-    diagPanel.addEventListener('click', function(e) { e.stopPropagation(); });
+
+    video.srcObject = cameraStream;
+    await video.play();
+
+    statusDisplay.textContent = "КАМЕРА АКТИВНА";
+    trackingDisplay.textContent = "CAMERA ON";
+
+  } catch (error) {
+    console.error("Camera error:",error);
+    statusDisplay.textContent = "КАМЕРА НЕДОСТУПНА";
+  }
+}
+
+function stopCamera() {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach(track=>track.stop());
+    cameraStream = null;
+  }
+
+  video.srcObject = null;
+  trackingActive = false;
+  trackingDisplay.textContent = "OFF";
+}
+
+/*
+  ВАЖНО:
+  Получение видеопотока ещё не означает
+  отслеживание глаз.
+
+  Реальное определение взгляда подключается
+  через MediaPipe Face Landmarker.
+*/
+
+/* =========================================
+   TUNNEL SPEED
+========================================= */
+
+function updateTunnelSpeed(dt) {
+  if (!trackingActive) {
+    targetSpeed = AMBIENT_SPEED;
+    focusHoldTimer = 0;
   } else {
-    console.error('PORTA ABYSSI: DIAG elements were not found; diagnostics unavailable.');
+    const offCenter = Math.hypot(gazeX,gazeY);
+
+    if (offCenter < .18) {
+      focusHoldTimer += dt;
+
+      const ramp = Math.pow(
+        clamp(focusHoldTimer/5,0,1),
+        1.4
+      );
+
+      targetSpeed =
+        MAX_SPEED*(.12+.88*ramp);
+    } else {
+      focusHoldTimer = 0;
+
+      // Не останавливаем движение резко.
+      targetSpeed = Math.max(.15,currentSpeed*.82);
+    }
   }
 
-  paraLayer.style.fontSize = customFontSize + 'px';
-  loadSettings();
-  updateBioDiagnostics();
-  if (!isPaused) resumeSessionClock(performance.now());
-  rafId = window.requestAnimationFrame(render);
-  scheduleHudHide();
-})();
-</script>
+  const ease = 1-Math.exp(-dt*2.0);
 
+  currentSpeed +=
+    (targetSpeed-currentSpeed)*ease;
+}
+
+/* =========================================
+   FOUR-LAYER RENDER ENGINE
+========================================= */
+
+function render() {
+  if (!running || paused) return;
+
+  const now = performance.now();
+
+  let dt = lastTime
+    ? Math.min((now-lastTime)/1000,.05)
+    : .016;
+
+  lastTime = now;
+  simTime += dt;
+
+  const frameFPS = 1/Math.max(dt,.001);
+  fpsEMA += (frameFPS-fpsEMA)*.08;
+
+  updateTunnelSpeed(dt);
+  updateAffirmation(dt);
+
+  tunnelTravel =
+    (tunnelTravel+currentSpeed*dt)%1;
+
+  const cx = width*.5;
+  const cy = height*.5;
+  const minDim = Math.min(width,height);
+  const fov = minDim*.65;
+
+  const ease = 1-Math.exp(-dt*7);
+
+  gazeX += (gazeTargetX-gazeX)*ease;
+  gazeY += (gazeTargetY-gazeY)*ease;
+
+  const swayX =
+    Math.sin(simTime*.38)*.09+
+    Math.sin(simTime*.17)*.05;
+
+  const swayY =
+    Math.cos(simTime*.31)*.07+
+    Math.cos(simTime*.13)*.04;
+
+  const steerX = trackingActive ? gazeX : swayX;
+  const steerY = trackingActive ? gazeY : swayY;
+
+  ctx.globalCompositeOperation="source-over";
+  ctx.globalAlpha=1;
+  ctx.fillStyle="#030108";
+  ctx.fillRect(0,0,width,height);
+
+  /* LAYER 1 — DEEP STARFIELD */
+
+  ctx.save();
+  ctx.globalCompositeOperation="screen";
+
+  for (const star of deepStarClusters) {
+    star.z -= currentSpeed*.28*dt*8;
+
+    if (star.z<250) {
+      star.z=1200;
+    }
+
+    const x =
+      cx-steerX*28+(star.x/star.z)*fov;
+
+    const y =
+      cy-steerY*28+(star.y/star.z)*fov;
+
+    const twinkle =
+      .55+.45*Math.sin(simTime*1.7+star.phase);
+
+    const alpha=star.alpha*twinkle;
+
+    ctx.fillStyle =
+      "hsla("+star.hue+",88%,75%,"+alpha+")";
+
+    ctx.beginPath();
+    ctx.arc(
+      x,y,
+      Math.max(.45,star.size*1200/star.z),
+      0,Math.PI*2
+    );
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  /* LAYER 2 — VOLUMETRIC NEBULAE */
+
+  ctx.save();
+  ctx.globalCompositeOperation="screen";
+
+  for (let i=0;i<nebulaClouds.length;i++) {
+    const cloud=nebulaClouds[i];
+
+    cloud.z -= (currentSpeed*7+.3)*dt;
+
+    if (cloud.z<24) {
+      cloud.z=1000;
+      cloud.x=(Math.random()-.5)*850;
+      cloud.y=(Math.random()-.5)*850;
+    }
+
+    const depth=1000/cloud.z;
+
+    const x =
+      cx+(cloud.x/cloud.z)*fov-steerX*75;
+
+    const y =
+      cy+(cloud.y/cloud.z)*fov-steerY*75;
+
+    const radius=clamp(
+      cloud.radius*depth*.8,
+      18,minDim*.48
+    );
+
+    const sprite=nebulaSprites[i%3];
+
+    ctx.globalAlpha=clamp(
+      cloud.alpha*(.35+depth*.45),
+      .04,.45
+    );
+
+    ctx.drawImage(
+      sprite,
+      x-radius,y-radius,
+      radius*2,radius*2
+    );
+  }
+
+  ctx.globalAlpha=1;
+  ctx.restore();
+
+  /* LAYER 3 — 3D PARTICLE TUNNEL */
+
+  ctx.save();
+  ctx.globalCompositeOperation="lighter";
+
+  const desiredCount=Math.round(
+    PARTICLE_LIMIT*qualityScale
+  );
+
+  while(particles.length<desiredCount)
+    particles.push(createParticle(true));
+
+  while(particles.length>desiredCount)
+    particles.pop();
+
+  for (const p of particles) {
+    p.z-=currentSpeed*34*dt;
+
+    if(p.z<=2) {
+      Object.assign(p,createParticle(false));
+      continue;
+    }
+
+    const depth=1-p.z/1000;
+
+    const spiral=
+      tunnelTravel*.42+p.z*.0022;
+
+    const angle=
+      .026*(.35+depth);
+
+    const rx=
+      p.x3d*Math.cos(angle)-
+      p.y3d*Math.sin(angle);
+
+    const ry=
+      p.x3d*Math.sin(angle)+
+      p.y3d*Math.cos(angle);
+
+    const rotX=
+      rx*Math.cos(spiral)-
+      ry*Math.sin(spiral);
+
+    const rotY=
+      rx*Math.sin(spiral)+
+      ry*Math.cos(spiral);
+
+    const axisX=
+      Math.sin(spiral*.72)*minDim*.105;
+
+    const axisY=
+      Math.cos(spiral*.61)*minDim*.082;
+
+    const x=
+      cx+(rotX/p.z)*fov+
+      axisX*depth-steerX*145;
+
+    const y=
+      cy+(rotY/p.z)*fov+
+      axisY*depth-steerY*145;
+
+    if(!isFinite(x)||!isFinite(y)) continue;
+
+    const alpha=clamp(
+      p.alpha*(.14+Math.pow(depth,1.6)*.78),
+      0,.75
+    );
+
+    const size=
+      p.size*(.45+depth*1.65);
+
+    const hue=
+      (p.hue+simTime*2)%360;
+
+    if(p.lastX!==null) {
+      ctx.beginPath();
+      ctx.moveTo(p.lastX,p.lastY);
+      ctx.lineTo(x,y);
+
+      ctx.strokeStyle=
+        "hsla("+hue+",90%,75%,"+(alpha*.45)+")";
+
+      ctx.lineWidth=Math.max(.5,size);
+      ctx.stroke();
+    }
+
+    p.lastX=x;
+    p.lastY=y;
+  }
+
+  ctx.restore();
+
+  /* LAYER 4 — FOCAL CORE */
+
+  const breath=
+    1+.055*Math.sin(simTime*.8);
+
+  const coreRadius=minDim*.075*breath;
+
+  ctx.save();
+  ctx.globalCompositeOperation="screen";
+
+  ctx.globalAlpha=.85;
+
+  ctx.drawImage(
+    focalGlowSprite,
+    cx-coreRadius*2.8,
+    cy-coreRadius*2.8,
+    coreRadius*5.6,
+    coreRadius*5.6
+  );
+
+  ctx.globalAlpha=.8;
+
+  ctx.drawImage(
+    focalBodySprite,
+    cx-coreRadius,
+    cy-coreRadius,
+    coreRadius*2,
+    coreRadius*2
+  );
+
+  ctx.restore();
+
+  /* BREATHING SPATIAL WAVE */
+
+  const breathPhase=(simTime%5)/5;
+  const waveRadius=coreRadius+breathPhase*minDim*.36;
+
+  ctx.save();
+  ctx.globalCompositeOperation="screen";
+  ctx.globalAlpha=.10*(1-breathPhase);
+
+  ctx.beginPath();
+  ctx.arc(cx,cy,waveRadius,0,Math.PI*2);
+
+  ctx.strokeStyle="rgba(170,145,255,.65)";
+  ctx.lineWidth=12*(1-breathPhase)+1;
+  ctx.stroke();
+
+  ctx.restore();
+
+  /* DIAGNOSTICS */
+
+  fpsDisplay.textContent=Math.round(fpsEMA);
+  particleDisplay.textContent=particles.length;
+  tunnelDisplay.textContent=currentSpeed.toFixed(2);
+
+  rafId=requestAnimationFrame(render);
+}
+
+/* =========================================
+   APPLICATION CONTROLS
+========================================= */
+
+function startExperience() {
+  if(running) return;
+
+  running=true;
+  paused=false;
+  lastTime=performance.now();
+
+  statusDisplay.textContent="ПРОСТРАНСТВО АКТИВНО";
+
+  cancelAnimationFrame(rafId);
+  rafId=requestAnimationFrame(render);
+}
+
+function pauseExperience() {
+  paused=!paused;
+
+  if(paused) {
+    cancelAnimationFrame(rafId);
+    statusDisplay.textContent="ПАУЗА";
+  } else {
+    lastTime=performance.now();
+    statusDisplay.textContent="ПРОСТРАНСТВО АКТИВНО";
+    rafId=requestAnimationFrame(render);
+  }
+}
+
+document.getElementById("startButton")
+.addEventListener("click",startExperience);
+
+document.getElementById("cameraButton")
+.addEventListener("click",async()=>{
+  if(cameraStream) {
+    stopCamera();
+  } else {
+    await startCamera();
+  }
+});
+
+document.getElementById("pauseButton")
+.addEventListener("click",pauseExperience);
+
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden) {
+    cancelAnimationFrame(rafId);
+  } else if(running&&!paused) {
+    lastTime=performance.now();
+    rafId=requestAnimationFrame(render);
+  }
+});
+
+/* =========================================
+   INITIAL STATE
+========================================= */
+
+ctx.fillStyle="#030108";
+ctx.fillRect(0,0,width,height);
+
+</script>
 </body>
 </html>
