@@ -1,840 +1,706 @@
-
 <!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#030108">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>PORTA ABYSSI</title>
-
 <style>
-* {
-  box-sizing: border-box;
-  -webkit-tap-highlight-color: transparent;
-}
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
 
-html, body {
-  margin: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: #030108;
-  color: #e8e2fa;
-  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-}
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: #03050B;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #e6dfd3;
+    touch-action: none;
+  }
 
-#scene {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
+  canvas#abyss-canvas {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    z-index: 1;
+  }
 
-#interface {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  padding:
-    max(20px, env(safe-area-inset-top))
-    20px
-    max(20px, env(safe-area-inset-bottom));
-}
+  body::after {
+    content: ""; position: fixed; inset: 10px; z-index: 2; pointer-events: none;
+    border: 1px solid rgba(175,150,230,0.075); border-radius: 22px;
+    box-shadow: inset 0 0 44px rgba(100,75,160,0.055), inset 0 0 130px rgba(12,8,28,0.28);
+    background: radial-gradient(ellipse at 50% 48%, rgba(185,135,255,var(--adaptive-glow,0)) 0%, rgba(185,135,255,0) 68%);
+    mix-blend-mode: screen;
+  }
 
-.header {
-  text-align: center;
-  font-size: 12px;
-  letter-spacing: 5px;
-  opacity: .7;
-}
+  #parafoveal-layer {
+    position: fixed;
+    top: 53.5%;
+    left: 50%;
+    -webkit-transform: translate(-50%, 0);
+    transform: translate(-50%, 0);
+    width: 82%;
+    max-width: 520px;
+    text-align: center;
+    font-weight: 400;
+    line-height: 1.35;
+    letter-spacing: 0.03em;
+    color: #93A8C7;
+    filter: blur(0.25px);
+    pointer-events: none;
+    opacity: 0;
+    z-index: 6;
+    padding: 18px 22px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at 50% 48%, rgba(1,2,8,0.92) 0%, rgba(2,4,13,0.76) 48%, rgba(2,5,14,0.18) 76%, rgba(2,5,14,0) 100%);
+    text-shadow: 0 0 10px rgba(205,174,116,0.24), 0 0 24px rgba(89,116,220,0.18);
+    word-wrap: break-word;
+  }
 
-#status {
-  text-align: center;
-  font-size: 10px;
-  margin-top: 9px;
-  letter-spacing: 2px;
-  color: #9c91c5;
-}
+  #hud {
+    position: fixed;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    -webkit-transform: translateX(-50%);
+    transform: translateX(-50%);
+    z-index: 20;
+    background: rgba(12, 9, 20, 0.92);
+    border: 1px solid rgba(82, 111, 155, 0.38);
+    border-radius: 18px;
+    padding: 14px 16px;
+    width: 92%;
+    max-width: 560px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    opacity: 1;
+    transition: opacity 0.5s ease;
+  }
 
-#paraLayer {
-  position: absolute;
-  top: 76%;
-  left: 50%;
-  width: 85%;
-  transform: translateX(-50%);
-  text-align: center;
-  font-size: 17px;
-  letter-spacing: 1.5px;
-  color: rgba(235,225,255,.8);
-  opacity: 0;
-  transition: opacity .3s;
-  text-shadow: 0 0 20px #9d7dff;
-}
+  #hud.hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
 
-#controls {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: max(25px, env(safe-area-inset-bottom));
-  display: flex;
-  justify-content: center;
-  gap: 12px;
-  pointer-events: auto;
-}
+  .hud-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
 
-button {
-  background: rgba(20,14,39,.75);
-  color: #ded4ff;
-  border: 1px solid rgba(165,135,255,.35);
-  border-radius: 30px;
-  padding: 12px 19px;
-  font-size: 12px;
-  letter-spacing: 1px;
-}
+  .btn-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
 
-#cameraPreview {
-  position: fixed;
-  width: 100px;
-  height: 75px;
-  right: 12px;
-  bottom: 80px;
-  opacity: 0;
-  pointer-events: none;
-}
+  button {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(82, 111, 155, 0.38);
+    color: #e6dfd3;
+    padding: 8px 11px;
+    border-radius: 9px;
+    font-size: 12px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
 
-#diag {
-  position: fixed;
-  top: 65px;
-  left: 12px;
-  color: rgba(190,180,220,.65);
-  font-size: 9px;
-  line-height: 1.8;
-  pointer-events: none;
-}
+  button.active {
+    background: rgba(82, 111, 155, 0.28);
+    border-color: #8DC9E8;
+    color: #ffffff;
+  }
 
+  .phase-badge {
+    font-size: 11px;
+    color: #c8b896;
+    letter-spacing: 0.04em;
+  }
+
+  .intention-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .intention-input-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  input[type="text"] {
+    -webkit-user-select: text;
+    user-select: text;
+    flex: 1;
+    background: rgba(0, 0, 0, 0.42);
+    border: 1px solid rgba(82, 111, 155, 0.35);
+    border-radius: 9px;
+    padding: 9px 11px;
+    color: #f4eee1;
+    font-size: 14px;
+    outline: none;
+  }
+
+  input[type="text"]::placeholder {
+    color: rgba(166, 155, 179, 0.55);
+  }
+
+  input[type="text"]:focus {
+    border-color: #d4af6a;
+  }
+
+  .presets-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .preset-chip {
+    background: rgba(156, 126, 184, 0.14);
+    border: 1px solid rgba(156, 126, 184, 0.28);
+    color: #c8bdd6;
+    padding: 5px 9px;
+    border-radius: 7px;
+    font-size: 11px;
+  }
+
+  .hud-main-controls { width: 100%; justify-content: space-between; }
+  .hud-main-controls button { flex: 1 1 0; min-width: 0; padding: 9px 7px; }
+  .intention-box[hidden] { display: none; }
+  #btn-camera.active { border-color: #8dc9e8; background: rgba(82,111,155,.28); }
+
+  #pa-diagnostics-toggle{position:fixed;right:12px;bottom:12px;z-index:10020;border:1px solid rgba(180,205,255,.24);border-radius:20px;background:rgba(8,12,25,.58);color:rgba(225,235,255,.78);font:11px -apple-system,BlinkMacSystemFont,sans-serif;padding:7px 10px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+  #pa-diagnostics{position:fixed;right:12px;bottom:48px;z-index:10020;min-width:174px;padding:9px 11px;border:1px solid rgba(180,205,255,.18);border-radius:12px;background:rgba(5,9,20,.70);color:rgba(225,235,255,.88);font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.18)}
+  #pa-diagnostics[hidden]{display:none}#pa-diagnostics .diag-row{display:flex;justify-content:space-between;gap:14px}#pa-diagnostics b{font-weight:600;color:#d9e7ff}
+
+  body, canvas { touch-action: none; overscroll-behavior: none; height: 100dvh; }
 </style>
 </head>
-
 <body>
 
-<canvas id="scene"></canvas>
+<canvas id="abyss-canvas"></canvas>
+<div id="parafoveal-layer"></div>
 
-<div id="interface">
-  <div class="header">PORTA ABYSSI</div>
-  <div id="status">ПРОСТРАНСТВО · ОЖИДАНИЕ</div>
-
-  <div id="diag">
-    FPS: <span id="fps">--</span><br>
-    PARTICLES: <span id="particleCount">0</span><br>
-    TUNNEL: <span id="tunnel">0</span><br>
-    TRACKING: <span id="tracking">OFF</span>
+<div id="hud">
+  <div id="pa-session-clock" aria-live="off" style="text-align:center;font-size:11px;letter-spacing:.14em;color:rgba(235,211,164,.82);padding:2px 0">СЕАНС 00:00 / 15:00 · ВХОД</div>
+  <div class="hud-row">
+    <div class="btn-group hud-main-controls">
+      <button id="btn-toggle" class="active">Пауза</button>
+      <button id="btn-audio">Звук: Выкл</button>
+      <button id="btn-camera">Камера: Выкл</button>
+      <button id="btn-words" aria-expanded="false">Слова</button>
+    </div>
   </div>
-
-  <div id="paraLayer">Глубокий покой</div>
-
-  <video id="cameraPreview" autoplay muted playsinline></video>
-
-  <div id="controls">
-    <button id="startButton">ВОЙТИ</button>
-    <button id="cameraButton">КАМЕРА</button>
-    <button id="pauseButton">ПАУЗА</button>
+  <div class="intention-box" id="intention-box" hidden>
+    <label for="pa-affirmation-theme" style="font-size:11px;color:#aab8d2">Тема голосовых установок</label>
+    <select id="pa-affirmation-theme" style="background:#090d1a;color:#e6dfd3;border:1px solid rgba(82,111,155,.38);border-radius:8px;padding:8px;font-size:12px">
+      <option value="calm">Глубокий покой и снятие тревоги</option>
+      <option value="energy">Восстановление энергии</option>
+      <option value="clarity">Уверенность и ясность</option>
+      <option value="none">Без голосовых установок (только звук)</option>
+    </select>
+    <label for="pa-voice-file" style="font-size:11px;color:#aab8d2">Локальная аудиоустановка (.mp3 / .m4a / .wav)</label>
+    <input id="pa-voice-file" type="file" accept="audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav" style="font-size:11px;color:#c8bdd6">
+    <audio id="pa-voice-audio" preload="none" style="display:none"></audio>
+    <div class="intention-input-row">
+      <input id="inp-intention" type="text" maxlength="90" placeholder="Введите личную установку...">
+      <button id="btn-clear-int" title="Очистить">✕</button>
+    </div>
+    <div class="presets-row">
+      <button class="preset-chip" data-text="Я сохраняю спокойствие и ясность в любой ситуации">Спокойствие</button>
+      <button class="preset-chip" data-text="Я легко выбираю свободу и здоровье">Свобода от привычки</button>
+      <button class="preset-chip" data-text="Мой ум ясен, тело расслаблено, я управляю своим выбором">Самоконтроль</button>
+    </div>
+    <button id="btn-auto-words" aria-pressed="false">АВТОСЛОВА: ВЫКЛ</button>
   </div>
 </div>
 
+<button id="pa-diagnostics-toggle" type="button" aria-label="Диагностика">DIAG</button>
+<div id="pa-diagnostics" hidden aria-live="off">
+  <div class="diag-row"><span>FPS EMA</span><b id="pa-diag-fps">—</b></div>
+  <div class="diag-row"><span>Canvas EMA</span><b id="pa-diag-frame">—</b></div>
+  <div class="diag-row"><span>Frame delta ms</span><b id="pa-diag-delta">—</b></div>
+  <div class="diag-row"><span>Detect Duration</span><b id="pa-diag-detect">—</b></div>
+  <div class="diag-row"><span>Detect Start → End</span><b id="pa-diag-detect-range">—</b></div>
+  <div class="diag-row"><span>Main-thread block</span><b id="pa-diag-main-block">—</b></div>
+  <div class="diag-row"><span>Inference Interval</span><b id="pa-diag-inference-interval">—</b></div>
+  <div class="diag-row"><span>Frames OK / Skipped</span><b id="pa-diag-inference-counts">0 / 0</b></div>
+  <div class="diag-row"><span>Left Eye</span><b id="pa-diag-left-eye">—</b></div>
+  <div class="diag-row"><span>Right Eye</span><b id="pa-diag-right-eye">—</b></div>
+  <div class="diag-row"><span>Max Blink (3 s)</span><b id="pa-diag-max-blink">L — / R —</b></div>
+  <div class="diag-row"><span>Blink Count</span><b id="pa-diag-blinks">0</b></div>
+  <div class="diag-row"><span>Last Blink</span><b id="pa-diag-last-blink">—</b></div>
+  <div class="diag-row"><span>Tracking</span><b id="pa-diag-tracking">OFF</b></div>
+  <div class="diag-row"><span>Delegate</span><b id="pa-diag-delegate">—</b></div>
+  <div class="diag-row"><span>Quality</span><b id="pa-diag-quality">HIGH</b></div>
+  <div class="diag-row"><span>Audio</span><b id="pa-diag-audio">—</b></div>
+  <button id="btn-audio-test" type="button" style="pointer-events:auto;margin-top:6px">Тест звука</button>
+  <div id="audio-diagnostic" role="status" aria-live="polite" style="font-size:11px;line-height:1.35;margin-top:6px;max-width:100%;overflow-wrap:anywhere">Диагностика аудио: ожидание теста</div>
+  <div class="diag-row"><span>Immersion</span><b id="pa-diag-immersion">0%</b></div>
+  <div class="diag-row"><span>Phase</span><b id="pa-diag-phase">PACING</b></div>
+  <div class="diag-row"><span>Gaze</span><b id="pa-diag-gaze">0%</b></div>
+  <div class="diag-row"><span>Bio state</span><b id="pa-diag-bio">—</b></div>
+</div>
+
 <script>
-"use strict";
+(function() {
+  var canvas = document.getElementById('abyss-canvas');
+  var ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  var paraLayer = document.getElementById('parafoveal-layer');
 
-/* =========================================
-   PORTA ABYSSI — CORE ENGINE
-========================================= */
+  var hud = document.getElementById('hud');
+  var btnToggle = document.getElementById('btn-toggle');
+  var diagToggle = document.getElementById('pa-diagnostics-toggle');
+  var diagPanel = document.getElementById('pa-diagnostics');
+  var diagFps = document.getElementById('pa-diag-fps');
+  var diagFrame = document.getElementById('pa-diag-frame');
+  var diagDelta = document.getElementById('pa-diag-delta');
+  var diagDetect = document.getElementById('pa-diag-detect');
+  var diagDetectRange = document.getElementById('pa-diag-detect-range');
+  var diagMainBlock = document.getElementById('pa-diag-main-block');
+  var diagInferenceInterval = document.getElementById('pa-diag-inference-interval');
+  var diagInferenceCounts = document.getElementById('pa-diag-inference-counts');
+  var diagLeftEye = document.getElementById('pa-diag-left-eye');
+  var diagRightEye = document.getElementById('pa-diag-right-eye');
+  var diagMaxBlink = document.getElementById('pa-diag-max-blink');
+  var diagBlinks = document.getElementById('pa-diag-blinks');
+  var diagLastBlink = document.getElementById('pa-diag-last-blink');
+  var diagTracking = document.getElementById('pa-diag-tracking');
+  var diagDelegate = document.getElementById('pa-diag-delegate');
+  var diagQuality = document.getElementById('pa-diag-quality');
+  var diagAudio = document.getElementById('pa-diag-audio');
+  var diagImmersion = document.getElementById('pa-diag-immersion');
 
-const canvas = document.getElementById("scene");
-const ctx = canvas.getContext("2d", {
-  alpha: false,
-  desynchronized: true
-});
+  var btnAudio = document.getElementById('btn-audio');
+  var btnAudioTest = document.getElementById('btn-audio-test');
+  var btnCamera = document.getElementById('btn-camera');
+  var btnWords = document.getElementById('btn-words');
+  var intentionBox = document.getElementById('intention-box');
+  var eyePanel = { classList: { add: function() {} } };
+  var eyeStatus = null;
+  var eyeFace = { textContent: '' };
+  var eyeGaze = { textContent: '' };
+  var eyeBlink = { textContent: '' };
+  var eyeIris = { textContent: '' };
+  var colorChannelStatus = null;
+  var eyeCameraStream = null;
+  var eyeVideo = null;
+  var faceLandmarker = null;
+  var visionWorker = null;
+  var visionWorkerReady = false;
+  var visionWorkerInitPromise = null;
+  var visionWorkerFrameSeq = 0;
+  var visionWorkerPending = Object.create(null);
+  var visionWorkerBlobUrl = null;
+  var eyeTrackingActive = false;
+  var eyeModelLoading = false;
+  var cameraSessionToken = 0;
+  var isCameraDesired = false;
+  var activeDelegate = '—';
+  var lastDetectMs = 0;
+  var eyeLastInference = 0;
+  var eyeLastBlink = false;
+  var eyeBlinkCount = 0;
+  var eyeBlinkWindowStart = 0;
+  var eyeBlinkTimestamps = [];
+  var eyeClosureStartedAt = 0;
+  var blinkRelaxation = 0.5;
+  var faceCalm = 0.5;
+  var gazeStability = 0.5;
+  var immersionIndex = 0;
+  var immersionDisplay = document.getElementById('eye-immersion');
+  var eyeGazeHistory = [];
+  var eyeAdaptation = 0;
+  var eyeAdaptationEnabled = false;
+  var eyeAdaptationSmoothed = 0.5;
+  var eyeGazePositionTarget = 0.5;
+  var eyeGazePositionSmoothed = 0.5;
+  var eyeGazeYTarget = 0.5;
+  var eyeGazeYSmoothed = 0.5;
+  var blinkEventAt = 0;
+  var lastBlinkRegisteredAt = -Infinity;
+  var blinkCooldown = 450;
+  var vanishingX = 0, vanishingY = 0;
+  var tunnelSpeed = 0.18;
+  var tunnelSpeedTarget = 0.18;
+  var currentTunnelSpeed = 0.18;
+  var tunnelTravel = 0;
+  var tunnelStep = 0;
+  var paletteSprites = null;
+  var colorMix = { core:0, rings:0, peripheral:0, velvet:0, gold:0 };
+  var eyeIrisSizeTarget = 0.28;
+  var eyeIrisSizeSmoothed = 0.28;
+  var eyeStableSince = 0;
+  var eyeStableLastSeenAt = 0;
+  var irisProxyBaseline = null;
+  var irisProxyDeltaSmoothed = 0;
+  var tunnelStrength = 0;
+  var fixationFlowSeconds = 0;
+  var fixationFlowProgress = 0;
+  var fixationFlowLostAt = 0;
+  var gazeHuePhase = 0;
+  var bioGazeSamples = [];
+  var bioBlinkTimes = [];
+  var bioBlinkStart = 0;
+  var bioBlinkRelax = 0.5;
+  var bioPhase = 'PACING';
+  var bioPhaseTarget = 'PACING';
+  var sessionStartAt = 0;
+  var activeSessionDuration = 0;
+  var sessionResumeAt = 0;
+  var sessionClockStarted = false;
+  var minPhaseHoldMs = 15000;
+  var phaseChangedAt = 0;
+  var SESSION_LENGTH_MS = 900000;
+  var sessionProgress = 0;
+  var sessionEpoch = 'ВХОД';
+  var sessionClockNode = document.getElementById('pa-session-clock');
+  var cameraCalibrationStartedAt = 0;
+  var cameraCalibrationSamples = [];
+  var cameraCalibrationDone = false;
+  var baseOpenness = 0.28, baseIrisRatio = 0.04;
+  var currentOpenness = 0.15, currentIrisRatio = 0.04;
+  var gazeBaselineX = 0.5, gazeBaselineY = 0.5, irisBaselineCalibrated = 0.28;
+  var cloudX = 0, cloudY = 0, cloudRadius = 0, centerScale = 1;
+  var gazeNoiseX = 0, gazeNoiseY = 0, irisNoise = 0;
+  var gazeRawPrevX = null, gazeRawPrevY = null, irisRawPrev = null;
+  var irisSceneCompensation = 1;
+  var gazeMicroGain = 4.5;
+  var nebulaClouds = [];
+  var deepStarClusters = [];
+  var blinkWaveStrength = 0;
+  var blinkWaveAt = 0;
+  var gazePanSmoothed = 0;
+  var planetInertia = 20;
+  var planetDepthState = 0;
 
-const fpsDisplay = document.getElementById("fps");
-const particleDisplay = document.getElementById("particleCount");
-const tunnelDisplay = document.getElementById("tunnel");
-const trackingDisplay = document.getElementById("tracking");
-const statusDisplay = document.getElementById("status");
-const paraLayer = document.getElementById("paraLayer");
-const video = document.getElementById("cameraPreview");
-
-let width = 0;
-let height = 0;
-let dpr = 1;
-
-let running = false;
-let paused = false;
-let rafId = 0;
-
-let lastTime = 0;
-let simTime = 0;
-let fpsEMA = 60;
-
-let currentSpeed = 0;
-let targetSpeed = 0.62;
-let tunnelTravel = 0;
-let focusHoldTimer = 0;
-
-let gazeX = 0;
-let gazeY = 0;
-let gazeTargetX = 0;
-let gazeTargetY = 0;
-
-let trackingActive = false;
-let cameraStream = null;
-
-const MAX_SPEED = 5.4;
-const AMBIENT_SPEED = 0.62;
-const PARTICLE_LIMIT = 1400;
-
-let qualityScale = 1;
-
-function resize() {
-  dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  width = window.innerWidth;
-  height = window.innerHeight;
-
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-
-  canvas.style.width = width + "px";
-  canvas.style.height = height + "px";
-
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-
-window.addEventListener("resize", resize);
-resize();
-
-/* =========================================
-   PARTICLE ENGINE
-========================================= */
-
-const particles = [];
-
-function createParticle(initial = false) {
-  const angle = Math.random() * Math.PI * 2;
-  const radius = 30 + Math.random() * Math.min(width,height) * 0.55;
-
-  return {
-    x3d: Math.cos(angle) * radius,
-    y3d: Math.sin(angle) * radius,
-    z: initial ? 50 + Math.random() * 950 : 1000,
-    size: .5 + Math.random() * 1.5,
-    alpha: .25 + Math.random() * .65,
-    hue: 205 + Math.random() * 100,
-    phase: Math.random() * Math.PI * 2,
-    lastX: null,
-    lastY: null
-  };
-}
-
-function seedParticles() {
-  particles.length = 0;
-  for (let i = 0; i < PARTICLE_LIMIT; i++) {
-    particles.push(createParticle(true));
+  function medianValue(values) {
+    if (!values.length) return 0;
+    var a = values.slice().sort(function(x,y){return x-y;});
+    var m = Math.floor(a.length/2);
+    return a.length % 2 ? a[m] : (a[m-1]+a[m])*0.5;
   }
-}
 
-seedParticles();
+  function updateSessionDirector(dt, now) {
+    var elapsed = Math.max(0, getActiveSessionDuration(now));
+    sessionProgress = Math.max(0, Math.min(1, elapsed / SESSION_LENGTH_MS));
+    var mins = elapsed / 60000;
+    if (mins < 3) sessionEpoch = 'ВХОД';
+    else if (mins < 7) sessionEpoch = 'ПУРПУРНАЯ ТУМАННОСТЬ';
+    else if (mins < 12) sessionEpoch = 'ГЛУБОКОЕ ЯДРО';
+    else if (mins < 14.25) sessionEpoch = 'КРИСТАЛЛИЗАЦИЯ';
+    else sessionEpoch = 'МЯГКИЙ ВЫХОД';
+    if (sessionClockNode) {
+      var left = Math.max(0, Math.ceil((SESSION_LENGTH_MS-elapsed)/1000));
+      sessionClockNode.textContent = 'СЕАНС ' + formatTime(elapsed/1000) + ' / 15:00 · ' + sessionEpoch;
+      sessionClockNode.style.color = mins >= 14.25 ? 'rgba(255,225,174,.96)' : 'rgba(235,211,164,.82)';
+      sessionClockNode.setAttribute('aria-label', 'Прошло ' + formatTime(elapsed/1000) + ', осталось ' + formatTime(left));
+    }
+    var exit = smoothstep(14.25, 15, mins);
+    var epochTint = mins < 3 ? 0 : (mins < 7 ? 1 : (mins < 12 ? 2 : 3));
+    return {elapsed:elapsed, minutes:mins, exit:exit, epoch:epochTint};
+  }
 
-/* =========================================
-   DEEP STAR CLUSTERS
-========================================= */
+  function seedNebulaClouds() {
+    if (nebulaClouds.length) return;
+    var colors = [[119,55,190],[155,45,177],[56,76,190],[211,48,150],[231,170,91],[94,64,174]];
+    for (var n=0;n<30;n++) {
+      var c=colors[n%colors.length];
+      var a=Math.random()*Math.PI*2, r=90+Math.random()*420;
+      nebulaClouds.push({x:Math.cos(a)*r,y:Math.sin(a)*r,z:80+Math.random()*900,
+        radius:34+Math.random()*95, color:c, alpha:.035+Math.random()*.075,
+        drift:Math.random()*Math.PI*2, twist:(Math.random()-.5)*.035, responseX:0, responseY:0, responseScale:1, responseAlpha:1});
+    }
+  }
 
-const deepStarClusters = [];
+  function seedDeepStarClusters() {
+    if (deepStarClusters.length) return;
+    for (var i = 0; i < 280; i++) {
+      deepStarClusters.push({
+        x: (Math.random() - 0.5) * 2600,
+        y: (Math.random() - 0.5) * 2600,
+        z: 250 + Math.random() * 950,
+        size: 0.55 + Math.random() * 1.45,
+        alpha: 0.35 + Math.random() * 0.55,
+        hue: 200 + Math.random() * 95,
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+  }
 
-function seedDeepStarClusters() {
-  if (deepStarClusters.length) return;
+  function scheduleParam(param, value, now, tau) {
+    if (!param) return;
+    try { param.cancelScheduledValues(now); param.setTargetAtTime(value, now, tau || 0.32); } catch(e) {}
+  }
 
-  for (let i = 0; i < 280; i++) {
-    deepStarClusters.push({
-      x: (Math.random() - .5) * 2600,
-      y: (Math.random() - .5) * 2600,
-      z: 250 + Math.random() * 950,
-      size: .55 + Math.random() * 1.45,
-      alpha: .35 + Math.random() * .55,
-      hue: 200 + Math.random() * 95,
-      phase: Math.random() * Math.PI * 2
+  seedNebulaClouds();
+  seedDeepStarClusters();
+
+  function resumeSessionClock(now) {
+    requestScreenWakeLock();
+    if (now === undefined) now = performance.now();
+    if (!sessionClockStarted) {
+      sessionClockStarted = true;
+      sessionStartAt = now;
+      activeSessionDuration = 0;
+    }
+    if (!sessionResumeAt) sessionResumeAt = now;
+  }
+  function pauseSessionClock(now) {
+    if (now === undefined) now = performance.now();
+    if (sessionResumeAt) {
+      activeSessionDuration += now - sessionResumeAt;
+      sessionResumeAt = 0;
+    }
+  }
+  function getActiveSessionDuration(now) {
+    if (now === undefined) now = performance.now();
+    return activeSessionDuration + (sessionResumeAt ? now - sessionResumeAt : 0);
+  }
+  var FIXATION_ENTER = 0.75;
+  var FIXATION_EXIT = 0.69;
+  var DEEPENING_ENTER = 0.71;
+  var DEEPENING_EXIT = 0.59;
+  function canChangePhase(now) { return now - phaseChangedAt >= minPhaseHoldMs; }
+  function changePhase(nextPhase, now) {
+    if (nextPhase === bioPhase) return;
+    if (!canChangePhase(now)) return;
+    bioPhase = nextPhase;
+    phaseChangedAt = now;
+  }
+  var bioLastVoiceAt = 0;
+  var bioVoiceBusy = false;
+  var bioBreathPhase = 0;
+  var bioFog = 0;
+  var bioFlightEase = 0;
+  var bioReorient = 0;
+  var paVoiceFileUrl = null;
+  var paVoiceElement = null;
+
+  var audioDiagnostic = document.getElementById('audio-diagnostic');
+  function showAudioDiagnostic(message) { if (audioDiagnostic) audioDiagnostic.textContent = message; }
+  var btnClearInt = document.getElementById('btn-clear-int');
+  var inpIntention = document.getElementById('inp-intention');
+
+  var width = 0;
+  var height = 0;
+  var dpr = 1;
+  var safeW = 1, safeH = 1, fov = 1;
+  var currentSpeed = 0, focusHoldTimer = 0, awayTimer = 0;
+  var gazeSteerX = 0, gazeSteerY = 0, gazeOffCenter = 1, irisEnergy = 0;
+  var shellX = 0, shellY = 0, shellRadiusX = 24, shellRadiusY = 18, eyeRoll = 0;
+  var baseShellRadius = 24, basePupilRadius = 7, flashPulse = 0;
+
+  var lensSprite = null;
+  var hazeSprite = null;
+  function makeSoftSprite(rgb, size, innerAlpha, middleAlpha) {
+    var c = document.createElement('canvas');
+    c.width = c.height = size;
+    var g = c.getContext('2d');
+    var r = size * 0.49;
+    var grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, r);
+    grad.addColorStop(0, 'rgba(' + rgb + ',' + innerAlpha + ')');
+    grad.addColorStop(0.42, 'rgba(' + rgb + ',' + middleAlpha + ')');
+    grad.addColorStop(1, 'rgba(' + rgb + ',0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    return c;
+  }
+  function initSceneSprites() {
+    hazeSprite = makeSoftSprite('91,112,163', 256, 1.0, 0.42);
+    var lc = document.createElement('canvas'); lc.width = lc.height = 256;
+    var lg = lc.getContext('2d');
+    var lgrad = lg.createRadialGradient(128, 128, 56, 128, 128, 126);
+    lgrad.addColorStop(0, 'rgba(0,0,0,0)');
+    lgrad.addColorStop(0.38, 'rgba(19,27,51,0.28)');
+    lgrad.addColorStop(0.67, 'rgba(67,82,130,0.95)');
+    lgrad.addColorStop(0.86, 'rgba(25,34,65,0.70)');
+    lgrad.addColorStop(1, 'rgba(2,4,10,0)');
+    lg.fillStyle = lgrad; lg.fillRect(0, 0, 256, 256);
+    lensSprite = lc;
+  }
+  initSceneSprites();
+
+  function makeRainbowIrisSprite() {
+    var c = document.createElement('canvas');
+    c.width = c.height = 256;
+    var g = c.getContext('2d');
+    var grad = g.createConicGradient(0, 128, 128);
+    grad.addColorStop(0.00, 'rgba(255,70,100,0.82)');
+    grad.addColorStop(0.16, 'rgba(255,190,70,0.78)');
+    grad.addColorStop(0.32, 'rgba(110,235,130,0.76)');
+    grad.addColorStop(0.48, 'rgba(65,210,235,0.82)');
+    grad.addColorStop(0.64, 'rgba(95,105,255,0.82)');
+    grad.addColorStop(0.80, 'rgba(210,90,245,0.78)');
+    grad.addColorStop(1.00, 'rgba(255,70,100,0.82)');
+    g.fillStyle = grad;
+    g.beginPath(); g.arc(128, 128, 119, 0, Math.PI * 2); g.fill();
+    g.globalCompositeOperation = 'destination-in';
+    var mask = g.createRadialGradient(128,128,55,128,128,124);
+    mask.addColorStop(0,'rgba(255,255,255,0)');
+    mask.addColorStop(0.34,'rgba(255,255,255,0.10)');
+    mask.addColorStop(0.58,'rgba(255,255,255,0.82)');
+    mask.addColorStop(0.78,'rgba(255,255,255,0.34)');
+    mask.addColorStop(1,'rgba(255,255,255,0)');
+    g.fillStyle=mask; g.fillRect(0,0,256,256);
+    return c;
+  }
+
+  function initPaletteSprites() {
+    if (paletteSprites) return;
+    paletteSprites = {
+      rainbowIris: makeRainbowIrisSprite(),
+      steel: makeSoftSprite('74,123,183', 256, 0.82, 0.36),
+      indigo: makeSoftSprite('59,40,204', 256, 0.88, 0.42),
+      violet: makeSoftSprite('106,13,173', 256, 0.78, 0.36),
+      amber: makeSoftSprite('230,161,92', 256, 0.88, 0.42),
+      emerald: makeSoftSprite('27,138,122', 256, 0.78, 0.38),
+      lavender: makeSoftSprite('125,107,145', 256, 0.70, 0.32),
+      sapphire: makeSoftSprite('36,66,148', 256, 0.62, 0.28),
+      amethyst: makeSoftSprite('105,48,150', 256, 0.58, 0.27),
+      teal: makeSoftSprite('20,105,104', 256, 0.56, 0.25),
+      velvet: makeSoftSprite('55,24,91', 256, 0.78, 0.44),
+      gold: makeSoftSprite('220,157,72', 128, 0.95, 0.50)
+    };
+  }
+  initPaletteSprites();
+
+  function setEyeStatus(message) {
+    if (eyeStatus) eyeStatus.textContent = message;
+    if (eyeTrackingActive) { btnCamera.textContent = 'Камера: Вкл'; }
+    else if (eyeModelLoading) { btnCamera.textContent = 'Камера: Выкл'; }
+    else { btnCamera.textContent = 'Камера: Выкл'; }
+  }
+
+  function createVisionWorker(visionModuleUrl, wasmRoot, modelUrl) {
+    if (typeof Worker === 'undefined' || typeof createImageBitmap !== 'function') {
+      return Promise.reject(new Error('Worker/ImageBitmap недоступны'));
+    }
+    var workerSource = `
+      var landmarker = null;
+      self.onmessage = async function(event) {
+        var msg = event.data || {};
+        if (msg.type === 'init') {
+          try {
+            var vision = await import(msg.visionModuleUrl);
+            var fileset = await vision.FilesetResolver.forVisionTasks(msg.wasmRoot);
+            var opts = { baseOptions: { modelAssetPath: msg.modelUrl, delegate: 'GPU' }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: false };
+            var delegate = 'GPU';
+            try { landmarker = await vision.FaceLandmarker.createFromOptions(fileset, opts); }
+            catch (gpuError) { opts.baseOptions.delegate = 'CPU'; landmarker = await vision.FaceLandmarker.createFromOptions(fileset, opts); delegate = 'CPU'; }
+            self.postMessage({ type: 'ready', delegate: delegate });
+          } catch (error) { self.postMessage({ type: 'init-error', error: error && error.message ? error.message : String(error) }); }
+          return;
+        }
+        if (msg.type === 'frame' && landmarker) {
+          var bitmap = msg.bitmap;
+          try {
+            var result = landmarker.detectForVideo(bitmap, msg.timestamp);
+            self.postMessage({ type: 'frame-result', id: msg.id, result: result });
+          } catch (error) {
+            self.postMessage({ type: 'frame-error', id: msg.id, error: error && error.message ? error.message : String(error) });
+          } finally { if (bitmap && bitmap.close) bitmap.close(); }
+        }
+        if (msg.type === 'close') { try { if (landmarker) landmarker.close(); } catch(e) {} landmarker = null; }
+      };
+    `;
+    var blob = new Blob([workerSource], {type:'text/javascript'});
+    visionWorkerBlobUrl = URL.createObjectURL(blob);
+    visionWorker = new Worker(visionWorkerBlobUrl);
+    visionWorkerReady = false;
+    visionWorkerInitPromise = new Promise(function(resolve, reject) {
+      var settled = false;
+      var timeout = setTimeout(function() { if (!settled) { settled = true; reject(new Error('Тайм-аут запуска Worker')); } }, 20000);
+      visionWorker.onmessage = function(event) {
+        var data = event.data || {};
+        if (data.type === 'ready' && !settled) { settled = true; clearTimeout(timeout); visionWorkerReady = true; activeDelegate = data.delegate || 'GPU'; resolve(data.delegate || 'GPU'); return; }
+        if (data.type === 'init-error' && !settled) { settled = true; clearTimeout(timeout); reject(new Error(data.error || 'Worker init error')); return; }
+        if (data.type === 'frame-result' || data.type === 'frame-error') {
+          var pending = visionWorkerPending[data.id];
+          if (pending) { delete visionWorkerPending[data.id]; data.type === 'frame-result' ? pending.resolve(data.result) : pending.reject(new Error(data.error || 'Worker inference error')); }
+        }
+      };
+      visionWorker.onerror = function(error) {
+        var workerError = error instanceof Error ? error : new Error('Worker error');
+        if (!settled) { settled = true; clearTimeout(timeout); reject(workerError); }
+        Object.keys(visionWorkerPending).forEach(function(key) { visionWorkerPending[key].reject(workerError); delete visionWorkerPending[key]; });
+      };
+      visionWorker.postMessage({ type:'init', visionModuleUrl:visionModuleUrl, wasmRoot:wasmRoot, modelUrl:modelUrl });
     });
-  }
-}
-
-seedDeepStarClusters();
-
-/* =========================================
-   MIDGROUND NEBULAE
-========================================= */
-
-const nebulaClouds = [];
-
-for (let i = 0; i < 45; i++) {
-  nebulaClouds.push({
-    x: (Math.random() - .5) * 850,
-    y: (Math.random() - .5) * 850,
-    z: 30 + Math.random() * 950,
-    radius: 25 + Math.random() * 80,
-    alpha: .08 + Math.random() * .12,
-    hue: 220 + Math.random() * 90
-  });
-}
-
-/* =========================================
-   BREATHING CLOUD SPRITES
-========================================= */
-
-function createNebulaSprite(size) {
-  const c = document.createElement("canvas");
-  c.width = c.height = size;
-  const g = c.getContext("2d");
-
-  const gradient = g.createRadialGradient(
-    size/2, size/2, 0,
-    size/2, size/2, size/2
-  );
-
-  gradient.addColorStop(0, "rgba(130,100,255,.20)");
-  gradient.addColorStop(.35, "rgba(75,90,210,.12)");
-  gradient.addColorStop(.72, "rgba(50,65,160,.035)");
-  gradient.addColorStop(1, "rgba(0,0,0,0)");
-
-  g.fillStyle = gradient;
-  g.fillRect(0,0,size,size);
-
-  return c;
-}
-
-const nebulaSprites = [
-  createNebulaSprite(256),
-  createNebulaSprite(256),
-  createNebulaSprite(256)
-];
-
-/* =========================================
-   FOCAL CORE SPRITES
-========================================= */
-
-function createCoreSprite(size, color, strength) {
-  const c = document.createElement("canvas");
-  c.width = c.height = size;
-  const g = c.getContext("2d");
-
-  const gradient = g.createRadialGradient(
-    size/2,size/2,0,
-    size/2,size/2,size/2
-  );
-
-  gradient.addColorStop(0, "rgba(255,255,255,"+strength+")");
-  gradient.addColorStop(.08, color);
-  gradient.addColorStop(.35, "rgba(105,90,230,.16)");
-  gradient.addColorStop(1, "rgba(0,0,0,0)");
-
-  g.fillStyle = gradient;
-  g.fillRect(0,0,size,size);
-
-  return c;
-}
-
-const focalGlowSprite = createCoreSprite(
-  256,"rgba(150,120,255,.30)",.65
-);
-
-const focalBodySprite = createCoreSprite(
-  256,"rgba(185,165,255,.65)",.9
-);
-
-const blinkWaveSprite = createCoreSprite(
-  512,"rgba(120,180,255,.16)",.4
-);
-
-/* =========================================
-   MATHEMATICAL HELPERS
-========================================= */
-
-function clamp(v,min,max) {
-  return Math.max(min,Math.min(max,v));
-}
-
-function lerp(a,b,t) {
-  return a+(b-a)*t;
-}
-
-function smoothstep(a,b,x) {
-  const t = clamp((x-a)/(b-a),0,1);
-  return t*t*(3-2*t);
-}
-
-/* =========================================
-   AFFIRMATION SYSTEM
-========================================= */
-
-const affirmations = [
-  "Глубокий покой",
-  "Ясность и лёгкость",
-  "Свобода внутри",
-  "Я спокоен",
-  "Я присутствую",
-  "Внутренняя тишина",
-  "Я отпускаю напряжение"
-];
-
-let affirmationIndex = 0;
-let affirmationTimer = 0;
-
-function updateAffirmation(dt) {
-  affirmationTimer += dt;
-
-  if (affirmationTimer >= 8.5) {
-    affirmationTimer = 0;
-    affirmationIndex =
-      (affirmationIndex + 1) % affirmations.length;
-
-    paraLayer.textContent =
-      affirmations[affirmationIndex];
+    return visionWorkerInitPromise;
   }
 
-  const phase = affirmationTimer;
-
-  const fadeIn = smoothstep(0,3.25,phase);
-  const fadeOut = 1-smoothstep(5.25,8.5,phase);
-
-  paraLayer.style.opacity =
-    (fadeIn*fadeOut*.55).toFixed(3);
-}
-
-/* =========================================
-   CAMERA INTERFACE
-========================================= */
-
-async function startCamera() {
-  try {
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        facingMode: "user",
-        width: {ideal: 640},
-        height: {ideal: 480},
-        frameRate: {ideal: 30,max:30}
+  var nightEnhancerCanvas = null, nightEnhancerContext = null, nightAvgLuma = 255, adaptiveGlow = 0;
+  function getNightEnhancedFrame(video) {
+    if (!video || !video.videoWidth || !video.videoHeight) return video;
+    try {
+      if (!nightEnhancerCanvas) {
+        nightEnhancerCanvas = document.createElement('canvas');
+        nightEnhancerCanvas.width = 160; nightEnhancerCanvas.height = 120;
+        nightEnhancerContext = nightEnhancerCanvas.getContext('2d', {willReadFrequently:true});
       }
-    });
-
-    video.srcObject = cameraStream;
-    await video.play();
-
-    statusDisplay.textContent = "КАМЕРА АКТИВНА";
-    trackingDisplay.textContent = "CAMERA ON";
-
-  } catch (error) {
-    console.error("Camera error:",error);
-    statusDisplay.textContent = "КАМЕРА НЕДОСТУПНА";
-  }
-}
-
-function stopCamera() {
-  if (cameraStream) {
-    cameraStream.getTracks().forEach(track=>track.stop());
-    cameraStream = null;
-  }
-
-  video.srcObject = null;
-  trackingActive = false;
-  trackingDisplay.textContent = "OFF";
-}
-
-/*
-  ВАЖНО:
-  Получение видеопотока ещё не означает
-  отслеживание глаз.
-
-  Реальное определение взгляда подключается
-  через MediaPipe Face Landmarker.
-*/
-
-/* =========================================
-   TUNNEL SPEED
-========================================= */
-
-function updateTunnelSpeed(dt) {
-  if (!trackingActive) {
-    targetSpeed = AMBIENT_SPEED;
-    focusHoldTimer = 0;
-  } else {
-    const offCenter = Math.hypot(gazeX,gazeY);
-
-    if (offCenter < .18) {
-      focusHoldTimer += dt;
-
-      const ramp = Math.pow(
-        clamp(focusHoldTimer/5,0,1),
-        1.4
-      );
-
-      targetSpeed =
-        MAX_SPEED*(.12+.88*ramp);
-    } else {
-      focusHoldTimer = 0;
-
-      // Не останавливаем движение резко.
-      targetSpeed = Math.max(.15,currentSpeed*.82);
+      var nx = nightEnhancerContext;
+      nx.drawImage(video,0,0,160,120);
+      var frame = nx.getImageData(0,0,160,120), px = frame.data, total = 0;
+      for (var k=0;k<px.length;k+=4) total += 0.2126*px[k] + 0.7152*px[k+1] + 0.0722*px[k+2];
+      nightAvgLuma = total/(160*120);
+      if (nightAvgLuma < 55) {
+        for (var j=0;j<px.length;j+=4) for (var ch=0;ch<3;ch++) {
+          var lifted = 255*Math.pow(Math.max(0,px[j+ch])/255,0.45);
+          px[j+ch] = Math.max(0,Math.min(255,(lifted-127.5)*1.12+127.5));
+        }
+        nx.putImageData(frame,0,0);
+      }
+      var glowTarget = nightAvgLuma < 45 ? Math.min(0.16,(45-nightAvgLuma)/45*0.16) : 0;
+      adaptiveGlow += (glowTarget-adaptiveGlow)*0.12;
+      document.documentElement.style.setProperty('--adaptive-glow',adaptiveGlow.toFixed(4));
+      return nightEnhancerCanvas;
+    } catch (nightError) {
+      console.warn('PORTA ABYSSI: low-light preprocessing fallback.',nightError);
+      return video;
     }
   }
 
-  const ease = 1-Math.exp(-dt*2.0);
-
-  currentSpeed +=
-    (targetSpeed-currentSpeed)*ease;
-}
-
-/* =========================================
-   FOUR-LAYER RENDER ENGINE
-========================================= */
-
-function render() {
-  if (!running || paused) return;
-
-  const now = performance.now();
-
-  let dt = lastTime
-    ? Math.min((now-lastTime)/1000,.05)
-    : .016;
-
-  lastTime = now;
-  simTime += dt;
-
-  const frameFPS = 1/Math.max(dt,.001);
-  fpsEMA += (frameFPS-fpsEMA)*.08;
-
-  updateTunnelSpeed(dt);
-  updateAffirmation(dt);
-
-  tunnelTravel =
-    (tunnelTravel+currentSpeed*dt)%1;
-
-  const cx = width*.5;
-  const cy = height*.5;
-  const minDim = Math.min(width,height);
-  const fov = minDim*.65;
-
-  const ease = 1-Math.exp(-dt*7);
-
-  gazeX += (gazeTargetX-gazeX)*ease;
-  gazeY += (gazeTargetY-gazeY)*ease;
-
-  const swayX =
-    Math.sin(simTime*.38)*.09+
-    Math.sin(simTime*.17)*.05;
-
-  const swayY =
-    Math.cos(simTime*.31)*.07+
-    Math.cos(simTime*.13)*.04;
-
-  const steerX = trackingActive ? gazeX : swayX;
-  const steerY = trackingActive ? gazeY : swayY;
-
-  ctx.globalCompositeOperation="source-over";
-  ctx.globalAlpha=1;
-  ctx.fillStyle="#030108";
-  ctx.fillRect(0,0,width,height);
-
-  /* LAYER 1 — DEEP STARFIELD */
-
-  ctx.save();
-  ctx.globalCompositeOperation="screen";
-
-  for (const star of deepStarClusters) {
-    star.z -= currentSpeed*.28*dt*8;
-
-    if (star.z<250) {
-      star.z=1200;
+  async function detectEyeFrame(video, timestamp) {
+    var inferenceFrame = getNightEnhancedFrame(video);
+    if (visionWorkerReady && visionWorker) {
+      var bitmap;
+      try { bitmap = await createImageBitmap(inferenceFrame); }
+      catch (bitmapError) {
+        console.warn('PORTA ABYSSI: createImageBitmap(video) failed; using main-thread inference.', bitmapError);
+        visionWorkerReady = false;
+        if (faceLandmarker) return faceLandmarker.detectForVideo(inferenceFrame, timestamp);
+        throw bitmapError;
+      }
+      var id = ++visionWorkerFrameSeq;
+      var resultPromise = new Promise(function(resolve, reject) { visionWorkerPending[id] = {resolve:resolve, reject:reject}; });
+      try { visionWorker.postMessage({type:'frame', id:id, timestamp:timestamp, bitmap:bitmap}, [bitmap]); }
+      catch (error) { delete visionWorkerPending[id]; if (bitmap && bitmap.close) bitmap.close(); throw error; }
+      return await resultPromise;
     }
-
-    const x =
-      cx-steerX*28+(star.x/star.z)*fov;
-
-    const y =
-      cy-steerY*28+(star.y/star.z)*fov;
-
-    const twinkle =
-      .55+.45*Math.sin(simTime*1.7+star.phase);
-
-    const alpha=star.alpha*twinkle;
-
-    ctx.fillStyle =
-      "hsla("+star.hue+",88%,75%,"+alpha+")";
-
-    ctx.beginPath();
-    ctx.arc(
-      x,y,
-      Math.max(.45,star.size*1200/star.z),
-      0,Math.PI*2
-    );
-    ctx.fill();
+    if (faceLandmarker) return faceLandmarker.detectForVideo(inferenceFrame, timestamp);
+    throw new Error('Модуль анализа глаз не готов');
   }
 
-  ctx.restore();
-
-  /* LAYER 2 — VOLUMETRIC NEBULAE */
-
-  ctx.save();
-  ctx.globalCompositeOperation="screen";
-
-  for (let i=0;i<nebulaClouds.length;i++) {
-    const cloud=nebulaClouds[i];
-
-    cloud.z -= (currentSpeed*7+.3)*dt;
-
-    if (cloud.z<24) {
-      cloud.z=1000;
-      cloud.x=(Math.random()-.5)*850;
-      cloud.y=(Math.random()-.5)*850;
-    }
-
-    const depth=1000/cloud.z;
-
-    const x =
-      cx+(cloud.x/cloud.z)*fov-steerX*75;
-
-    const y =
-      cy+(cloud.y/cloud.z)*fov-steerY*75;
-
-    const radius=clamp(
-      cloud.radius*depth*.8,
-      18,minDim*.48
-    );
-
-    const sprite=nebulaSprites[i%3];
-
-    ctx.globalAlpha=clamp(
-      cloud.alpha*(.35+depth*.45),
-      .04,.45
-    );
-
-    ctx.drawImage(
-      sprite,
-      x-radius,y-radius,
-      radius*2,radius*2
-    );
-  }
-
-  ctx.globalAlpha=1;
-  ctx.restore();
-
-  /* LAYER 3 — 3D PARTICLE TUNNEL */
-
-  ctx.save();
-  ctx.globalCompositeOperation="lighter";
-
-  const desiredCount=Math.round(
-    PARTICLE_LIMIT*qualityScale
-  );
-
-  while(particles.length<desiredCount)
-    particles.push(createParticle(true));
-
-  while(particles.length>desiredCount)
-    particles.pop();
-
-  for (const p of particles) {
-    p.z-=currentSpeed*34*dt;
-
-    if(p.z<=2) {
-      Object.assign(p,createParticle(false));
-      continue;
-    }
-
-    const depth=1-p.z/1000;
-
-    const spiral=
-      tunnelTravel*.42+p.z*.0022;
-
-    const angle=
-      .026*(.35+depth);
-
-    const rx=
-      p.x3d*Math.cos(angle)-
-      p.y3d*Math.sin(angle);
-
-    const ry=
-      p.x3d*Math.sin(angle)+
-      p.y3d*Math.cos(angle);
-
-    const rotX=
-      rx*Math.cos(spiral)-
-      ry*Math.sin(spiral);
-
-    const rotY=
-      rx*Math.sin(spiral)+
-      ry*Math.cos(spiral);
-
-    const axisX=
-      Math.sin(spiral*.72)*minDim*.105;
-
-    const axisY=
-      Math.cos(spiral*.61)*minDim*.082;
-
-    const x=
-      cx+(rotX/p.z)*fov+
-      axisX*depth-steerX*145;
-
-    const y=
-      cy+(rotY/p.z)*fov+
-      axisY*depth-steerY*145;
-
-    if(!isFinite(x)||!isFinite(y)) continue;
-
-    const alpha=clamp(
-      p.alpha*(.14+Math.pow(depth,1.6)*.78),
-      0,.75
-    );
-
-    const size=
-      p.size*(.45+depth*1.65);
-
-    const hue=
-      (p.hue+simTime*2)%360;
-
-    if(p.lastX!==null) {
-      ctx.beginPath();
-      ctx.moveTo(p.lastX,p.lastY);
-      ctx.lineTo(x,y);
-
-      ctx.strokeStyle=
-        "hsla("+hue+",90%,75%,"+(alpha*.45)+")";
-
-      ctx.lineWidth=Math.max(.5,size);
-      ctx.stroke();
-    }
-
-    p.lastX=x;
-    p.lastY=y;
-  }
-
-  ctx.restore();
-
-  /* LAYER 4 — FOCAL CORE */
-
-  const breath=
-    1+.055*Math.sin(simTime*.8);
-
-  const coreRadius=minDim*.075*breath;
-
-  ctx.save();
-  ctx.globalCompositeOperation="screen";
-
-  ctx.globalAlpha=.85;
-
-  ctx.drawImage(
-    focalGlowSprite,
-    cx-coreRadius*2.8,
-    cy-coreRadius*2.8,
-    coreRadius*5.6,
-    coreRadius*5.6
-  );
-
-  ctx.globalAlpha=.8;
-
-  ctx.drawImage(
-    focalBodySprite,
-    cx-coreRadius,
-    cy-coreRadius,
-    coreRadius*2,
-    coreRadius*2
-  );
-
-  ctx.restore();
-
-  /* BREATHING SPATIAL WAVE */
-
-  const breathPhase=(simTime%5)/5;
-  const waveRadius=coreRadius+breathPhase*minDim*.36;
-
-  ctx.save();
-  ctx.globalCompositeOperation="screen";
-  ctx.globalAlpha=.10*(1-breathPhase);
-
-  ctx.beginPath();
-  ctx.arc(cx,cy,waveRadius,0,Math.PI*2);
-
-  ctx.strokeStyle="rgba(170,145,255,.65)";
-  ctx.lineWidth=12*(1-breathPhase)+1;
-  ctx.stroke();
-
-  ctx.restore();
-
-  /* DIAGNOSTICS */
-
-  fpsDisplay.textContent=Math.round(fpsEMA);
-  particleDisplay.textContent=particles.length;
-  tunnelDisplay.textContent=currentSpeed.toFixed(2);
-
-  rafId=requestAnimationFrame(render);
-}
-
-/* =========================================
-   APPLICATION CONTROLS
-========================================= */
-
-function startExperience() {
-  if(running) return;
-
-  running=true;
-  paused=false;
-  lastTime=performance.now();
-
-  statusDisplay.textContent="ПРОСТРАНСТВО АКТИВНО";
-
-  cancelAnimationFrame(rafId);
-  rafId=requestAnimationFrame(render);
-}
-
-function pauseExperience() {
-  paused=!paused;
-
-  if(paused) {
-    cancelAnimationFrame(rafId);
-    statusDisplay.textContent="ПАУЗА";
-  } else {
-    lastTime=performance.now();
-    statusDisplay.textContent="ПРОСТРАНСТВО АКТИВНО";
-    rafId=requestAnimationFrame(render);
-  }
-}
-
-document.getElementById("startButton")
-.addEventListener("click",startExperience);
-
-document.getElementById("cameraButton")
-.addEventListener("click",async()=>{
-  if(cameraStream) {
-    stopCamera();
-  } else {
-    await startCamera();
-  }
-});
-
-document.getElementById("pauseButton")
-.addEventListener("click",pauseExperience);
-
-document.addEventListener("visibilitychange",()=>{
-  if(document.hidden) {
-    cancelAnimationFrame(rafId);
-  } else if(running&&!paused) {
-    lastTime=performance.now();
-    rafId=requestAnimationFrame(render);
-  }
-});
-
-/* =========================================
-   INITIAL STATE
-========================================= */
-
-ctx.fillStyle="#030108";
-ctx.fillRect(0,0,width,height);
-
-</script>
-</body>
-</html>
+  async function stopEyeTracking() {
+    var stopToken = ++cameraSessionToken;
+    isCameraDesired = false;
+    eyeModelLoading = false;
+    eyeTrackingActive = false;
+    if (eyeInferenceTimer) { clearTimeout(eyeInferenceTimer); eyeInferenceTimer = 0; }
