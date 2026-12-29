@@ -508,6 +508,8 @@
   var dpr = 1;
   var safeW = 1, safeH = 1, fov = 1;
   var currentSpeed = 0, focusHoldTimer = 0, awayTimer = 0;
+  var effectiveSpeed = 0;
+  var faceLandmarksPresent = false;
   var gazeSteerX = 0, gazeSteerY = 0, gazeOffCenter = 1, irisEnergy = 0;
   var shellX = 0, shellY = 0, shellRadiusX = 24, shellRadiusY = 18, eyeRoll = 0;
   var baseShellRadius = 24, basePupilRadius = 7, flashPulse = 0;
@@ -1560,6 +1562,7 @@
       inferenceSuccessCount++;
       var lm = result && result.faceLandmarks && result.faceLandmarks[0];
       if (!lm) {
+        faceLandmarksPresent = false;
         currentOpenness = 0.15; gazeOffCenter = 1.0; gazeSteerX = 0; gazeSteerY = 0; irisEnergy = 0;
         eyeFace.textContent = 'Не найдено'; eyeGaze.textContent = '—'; eyeIris.textContent = '—';
         eyeAdaptation = 0.5;
@@ -1587,11 +1590,13 @@
           return !!point && isFinite(point.x) && isFinite(point.y);
         });
         if (!landmarksValid) {
+          faceLandmarksPresent = false;
           leftEyeOpenDiag = rightEyeOpenDiag = null;
           blinkArmed = false;
           eyeLastBlink = false;
           setEyeStatus('Ожидание надёжного отслеживания обоих глаз');
         } else {
+          faceLandmarksPresent = true;
           var leftIris = lm[468], rightIris = lm[473];
           var leftOuter = lm[33], leftInner = lm[133], rightInner = lm[362], rightOuter = lm[263];
           var leftTop = lm[159], leftBottom = lm[145], rightTop = lm[386], rightBottom = lm[374];
@@ -1953,10 +1958,10 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var elapsed = getActiveSessionDuration(performance.now()) / 60000;
       var exitMix = smoothstep(14.25, 15, elapsed);
       var coreMix = smoothstep(7, 8, elapsed) * (1-smoothstep(12, 12.5, elapsed));
-      var MAX_SPEED = 4.8;
+      var speedNorm = Math.max(0.0,Math.min(1.0,effectiveSpeed/5.4));
       var carrier = (104 - 12*gaze - 5*irisDepth - 3*depth) * (1-exitMix) + (110+8*exitMix)*exitMix;
-      var beat = 10.0 - (currentSpeed/MAX_SPEED)*5.5 + exitMix*6.0;
-      carrier *= (1.0-(currentSpeed/MAX_SPEED)*0.25+exitMix*0.20);
+      var beat = 10.0 - speedNorm*5.5 + exitMix*6.0;
+      carrier *= (1.0-speedNorm*0.25+exitMix*0.20);
       var tau = 0.32;
       scheduleParam(filterNode.frequency, 520 + 620*nebulaCycleIntensity - 180*gaze + 140*exitMix, audioNow, tau);
       scheduleParam(filterNode.Q, 0.65 + 0.28*nebulaCycleIntensity, audioNow, tau);
@@ -2042,39 +2047,41 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var fixationSpeedBoost = 1 + fixationFlowProgress * 3.8;
     var gazeDrive = eyeTrackingActive && eyeStableLastSeenAt > 0 && (perfNow - eyeStableLastSeenAt) < 900
       ? (0.20 + 0.80 * gazeStability) : 0.08;
-    var eyeOpenFactor = eyeTrackingActive && cameraCalibrationDone
-      ? Math.max(0.0, Math.min(1.2, (currentOpenness - 0.14) / Math.max(baseOpenness - 0.14, 0.02)))
-      : 1.0;
-    var rawSteerX = eyeTrackingActive && cameraCalibrationDone ? (eyeGazePositionSmoothed - gazeBaselineX) * 4.2 : 0;
-    var rawSteerY = eyeTrackingActive && cameraCalibrationDone ? (eyeGazeYSmoothed - gazeBaselineY) * 4.2 : 0;
-    gazeSteerX = Math.max(-1, Math.min(1, Math.abs(rawSteerX) < 0.03 ? 0 : rawSteerX * 1.8));
-    gazeSteerY = Math.max(-1, Math.min(1, Math.abs(rawSteerY) < 0.03 ? 0 : rawSteerY * 1.8));
-    gazeOffCenter = Math.hypot(rawSteerX, rawSteerY);
+    var relOpen = cameraCalibrationDone
+      ? Math.max(0.0, Math.min(1.35, currentOpenness / Math.max(baseOpenness, 0.05))) : 1.0;
+    var eyeOpenFactor = relOpen;
+    var dGX = cameraCalibrationDone ? (eyeGazePositionSmoothed - gazeBaselineX) * 2.6 : 0;
+    var dGY = cameraCalibrationDone ? (eyeGazeYSmoothed - gazeBaselineY) * 2.6 : 0;
+    var gazeDist = Math.hypot(dGX, dGY);
+    gazeSteerX = Math.max(-1.0, Math.min(1.0, Math.abs(dGX) < 0.04 ? 0 : dGX));
+    gazeSteerY = Math.max(-1.0, Math.min(1.0, Math.abs(dGY) < 0.04 ? 0 : dGY));
+    gazeOffCenter = gazeDist;
     irisEnergy = eyeTrackingActive && cameraCalibrationDone ? Math.max(-1, Math.min(1, (Math.abs(currentIrisRatio-baseIrisRatio)<0.0025 ? 0 : currentIrisRatio-baseIrisRatio)*12)) : 0;
-    var isLookingAtCenter = cameraCalibrationDone && gazeOffCenter < 0.055 && currentOpenness > 0.165;
-    if (!eyeTrackingActive || !cameraCalibrationDone) { gazeOffCenter=1; gazeSteerX=0; gazeSteerY=0; irisEnergy=0; }
-    var eyesClosedOrLost = !eyeTrackingActive || !cameraCalibrationDone || currentOpenness <= 0.165;
+    var isLookingAtCenter = cameraCalibrationDone && faceLandmarksPresent && relOpen >= 0.52 && gazeDist < 0.18;
+    if (!eyeTrackingActive || !cameraCalibrationDone || !faceLandmarksPresent) { gazeOffCenter=1; gazeSteerX=0; gazeSteerY=0; irisEnergy=0; }
     var sessionExitMix = smoothstep(14.25, 15.0, sessionStage.minutes);
-    var MAX_SPEED = 4.8;
+    var MAX_SPEED = 5.4;
     var targetSpeed = 0.0;
-    if (eyesClosedOrLost) {
+    if (!faceLandmarksPresent || !eyeTrackingActive || (cameraCalibrationDone && relOpen < 0.52)) {
+      targetSpeed = 0.0;
       focusHoldTimer = 0;
       awayTimer += dt;
-      currentSpeed += (0.0-currentSpeed) * Math.min(1,0.14*timeScale);
+      currentSpeed += (0.0-currentSpeed) * Math.min(1,0.16*timeScale);
       if (currentSpeed < 0.002) currentSpeed = 0.0;
     } else if (isLookingAtCenter) {
       awayTimer = 0;
       focusHoldTimer += dt;
-      var rampFactor = Math.pow(Math.max(0,Math.min(1,focusHoldTimer/5.0)),1.6);
-      var shellOpenRatio = Math.max(0,Math.min(1.25,shellRadiusY/Math.max(baseShellRadius,1.0)));
-      targetSpeed = MAX_SPEED * rampFactor * Math.pow(shellOpenRatio,1.5) * (1.0-sessionExitMix);
-      currentSpeed += (targetSpeed-currentSpeed)*Math.min(1,0.025*timeScale);
+      var rampFactor = Math.pow(Math.max(0,Math.min(1,focusHoldTimer/5.0)),1.4);
+      var shellControl = Math.max(0.15, Math.min(1.35, Math.pow(relOpen,1.5)));
+      targetSpeed = MAX_SPEED * (0.12 + 0.88*rampFactor) * shellControl;
+      currentSpeed += (targetSpeed-currentSpeed)*Math.min(1,0.03*timeScale);
     } else {
       focusHoldTimer = 0;
       awayTimer += dt;
-      currentSpeed += (0.0-currentSpeed)*Math.min(1,0.04*timeScale);
+      currentSpeed += (0.0-currentSpeed)*Math.min(1,0.035*timeScale);
       if (awayTimer >= 5.0) currentSpeed = 0.0;
     }
+    effectiveSpeed = currentSpeed * (1.0-sessionExitMix);
 
     // Все биометрические сигналы сглаживаются в каждом rAF независимо от частоты MediaPipe.
     var colorTracking = eyeTrackingActive;
@@ -2096,7 +2103,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     currentTunnelSpeed = currentSpeed;
     if (!isPaused) {
       var previousTunnelTravel = tunnelTravel;
-      tunnelTravel = (tunnelTravel + currentSpeed * safeDt) % 1.0;
+      tunnelTravel = (tunnelTravel + effectiveSpeed * safeDt) % 1.0;
       tunnelStep = tunnelTravel - previousTunnelTravel;
       if (tunnelStep < 0) tunnelStep += 1.0;
     } else {
@@ -2184,8 +2191,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     if (!shellX) { shellX=desiredShellX; shellY=desiredShellY; }
     shellX += (desiredShellX-shellX)*Math.min(1,0.18*timeScale);
     shellY += (desiredShellY-shellY)*Math.min(1,0.18*timeScale);
-    var shellOpen = Math.max(0.15,Math.min(1.25,eyeOpenFactor));
-    shellRadiusX = baseShellRadius*(1+(1-Math.max(0.2,Math.min(1,eyeOpenFactor)))*0.28)*centerScale;
+    var shellOpen = Math.max(0.15,Math.min(1.25,relOpen));
+    shellRadiusX = baseShellRadius*(1+(1-Math.max(0.25,Math.min(1.0,relOpen)))*0.28)*centerScale;
     shellRadiusY = baseShellRadius*shellOpen*centerScale;
     var pupilRadius = basePupilRadius*Math.max(0.5,Math.min(1.8,1+irisEnergy*0.65))*centerScale;
     var pupilX = shellX + gazeSteerX*(shellRadiusX*0.22);
@@ -2202,9 +2209,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var speedEase = 1 - Math.exp(-safeDt / 0.42);
     var highSpeedGate = smoothstep(0.55, 1.0, fixationFlowProgress) * vortexFlight;
     // currentSpeed is the sole source of motion; no legacy epoch or tunnel multiplier.
-    var exitMix = smoothstep(14.25, 15.0, sessionStage.minutes);
-    var finalSpeed = currentSpeed * (1.0 - exitMix);
-    starFlightSpeed = finalSpeed;
+    var exitMix = sessionExitMix;
+    starFlightSpeed = effectiveSpeed;
     var streakLength = Math.max(0.65, starFlightSpeed * (0.022 + 0.11 * stillnessDrive));
     streakLength *= 1 + irisDepthBoost * 0.72;
 
@@ -2213,7 +2219,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // Drifting volumetric nebulae: soft gradient fields, never geometric tunnel rings.
     var nebulaAlpha = 0.10 + 0.34 * nebulaCycleIntensity;
     var nebulaDrift = simTime * 0.018;
-    var inspectCosmos = cameraCalibrationDone && (awayTimer > 0.4 || currentSpeed < 0.8);
+    var inspectCosmos = cameraCalibrationDone && (awayTimer > 0.4 || effectiveSpeed < 0.8);
     var lookX = Math.max(0,Math.min(safeW,safeW*0.5+gazeSteerX*safeW*0.48));
     var lookY = Math.max(0,Math.min(safeH,safeH*0.5+gazeSteerY*safeH*0.48));
     var microPulse = 1.0 + 0.11 * Math.sin(simTime * 2.4);
@@ -2266,7 +2272,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var colorBoost = irisDepthBoost * 0.30;
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
-      if (!isPaused) p.z -= currentSpeed * safeDt;
+      if (!isPaused) p.z -= effectiveSpeed * timeScale;
       if (p.z <= 2.0 || !isFinite(p.z)) {
         var spawnAngle = Math.random() * Math.PI * 2;
         var spawnLocalX = Math.cos(spawnAngle) * Math.max(1, shellRadiusX) * (1000.0 / Math.max(1, fov));
@@ -2282,25 +2288,27 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       }
       var z = Math.max(2.0, p.z);
       var popOutFactor = z < 140.0 ? Math.pow((140.0-z)/140.0,2.0) : 0.0;
-      var effectiveFov = fov * (1.0 + popOutFactor * 0.75);
+      var effectiveFov = fov * (1.0 + popOutFactor * 0.85);
       var tailZ = Math.min(maxTail, Math.max(0.8, starFlightSpeed * 0.035));
       var prevZ = z + tailZ;
       var depthProgress = Math.max(0.0,Math.min(1.0,1.0-z/1000.0));
       var curveWeight = Math.pow(depthProgress,2.2);
-      var vortexAngle = 0.026 * (0.35 + depthProgress) * (stillnessDrive + 0.18) * depthProgress;
+      var vortexAngle = 0.026 * (0.35 + depthProgress) * (effectiveSpeed / MAX_SPEED) * timeScale * 0.18;
       var vx = p.x3d * Math.cos(vortexAngle) - p.y3d * Math.sin(vortexAngle);
       var vy = p.x3d * Math.sin(vortexAngle) + p.y3d * Math.cos(vortexAngle);
       var ridePhase = tunnelTravel*0.00042 + z*0.0022;
       var axisX = Math.sin(ridePhase*0.72)*minDim*0.105 + Math.sin(ridePhase*1.61)*minDim*0.035;
       var axisY = Math.cos(ridePhase*0.61)*minDim*0.082;
-      var spiral = ridePhase*0.02618*depthProgress; // zero rotation at the exact shell rim
+      var spiral = ridePhase*0.02618*depthProgress;
       var curveX = vx*Math.cos(spiral)-vy*Math.sin(spiral);
       var curveY = vx*Math.sin(spiral)+vy*Math.cos(spiral);
       var particleParallax = z >= 800 ? 18 : (z >= 400 ? 55 : (z >= 140 ? 115 : 165));
       var sx = (curveX / z) * effectiveFov + shellX + axisX*curveWeight - gazeSteerX*particleParallax;
       var sy = (curveY / z) * effectiveFov + shellY + axisY*curveWeight - gazeSteerY*particleParallax;
-      var px = p.lastX === null || p.lastX === undefined ? sx : p.lastX;
-      var py = p.lastY === null || p.lastY === undefined ? sy : p.lastY;
+      var px = p.prevScreenX !== undefined ? p.prevScreenX : (p.lastX === null || p.lastX === undefined ? sx : p.lastX);
+      var py = p.prevScreenY !== undefined ? p.prevScreenY : (p.lastY === null || p.lastY === undefined ? sy : p.lastY);
+      if (p.resetPrev) { px = sx; py = sy; p.prevScreenX = sx; p.prevScreenY = sy; p.resetPrev = false; }
+      var nearCameraFade = z < 35.0 ? Math.max(0.0,Math.min(1.0,z/35.0)) : 1.0;
       if (!isFinite(sx) || !isFinite(sy) || !isFinite(px) || !isFinite(py)) {
         p.z = 1000.0;
         p.resetPrev = true;
@@ -2320,7 +2328,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       sx += p.microX; sy += p.microY;
       var nearBoost = 0.22 + depth * 1.25;
       var streamWave = 0.34 + 0.66 * (0.5 + 0.5 * Math.sin(p.streamPhase + p.z * 0.010));
-      var alpha = Math.min(0.58, Math.pow(depth,2.2) * 0.55 *
+      var alpha = Math.min(0.58, Math.pow(depth,1.8) * 0.58 * nearCameraFade *
         (0.58 + stillnessDrive * 0.42) * streamWave * p.streamWeight * (0.10 + 0.90 * nebulaCycleIntensity) * (1 + irisImpulseStrength * 0.18) * (starSelected ? 1.20 : 1.0));
       var responseAlpha = starSelected ? Math.min(0.78, alpha * 1.35) : alpha;
       var widthLine = Math.max(0.34, p.baseWidth * (0.38 + depth * 1.55) *
@@ -2337,8 +2345,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var light = Math.min(100, p.lum + depth * 12);
       var insideNow = sx >= -50 && sx <= safeW+50 && sy >= -50 && sy <= safeH+50;
       var insidePrev = px >= -50 && px <= safeW+50 && py >= -50 && py <= safeH+50;
-      if (p.resetPrev) { p.lastX=sx; p.lastY=sy; p.resetPrev=false; continue; }
-      if (!insideNow && !insidePrev) continue;
+      if (!insideNow && !insidePrev) { p.prevScreenX=sx; p.prevScreenY=sy; p.lastX=sx; p.lastY=sy; continue; }
       // Two-stage tapered filament: a muted plasma envelope and a short soft core.
       var filamentMidX = px + (sx-px)*0.55;
       var filamentMidY = py + (sy-py)*0.55;
@@ -2356,7 +2363,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         ctx.fillStyle = 'hsla(' + hue.toFixed(1) + ',76%,66%,' + responseAlpha.toFixed(3) + ')';
         ctx.beginPath(); ctx.arc(sx, sy, 0.75 + 0.55 * (0.5 + 0.5 * Math.sin(simTime*3.0+i)), 0, Math.PI*2); ctx.fill();
       }
-      p.lastX=sx; p.lastY=sy;
+      p.lastX=sx; p.lastY=sy; p.prevScreenX=sx; p.prevScreenY=sy;
       // Distant stars remain tiny pinpoints; fast/near stars become streaks.
       if (starFlightSpeed < 28 || depth < 0.035) {
         ctx.fillStyle = 'hsla(' + hue.toFixed(1) + ',48%,68%,' + Math.min(0.32, alpha * 0.48).toFixed(3) + ')';
@@ -2547,6 +2554,13 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         activeSessionDuration = 0; sessionResumeAt = 0; sessionClockStarted = false;
         sessionProgress = 0; simTime = 0; planetScaleSmoothed = 4.2;
       }
+      cameraCalibrationStartedAt = 0;
+      cameraCalibrationSamples = [];
+      cameraCalibrationDone = false;
+      baseOpenness = 0.28; baseIrisRatio = 0.04;
+      gazeBaselineX = 0.5; gazeBaselineY = 0.5;
+      focusHoldTimer = 0; awayTimer = 0; currentSpeed = 0;
+      faceLandmarksPresent = false;
       resumeSessionClock(performance.now());
     }
     btnToggle.textContent = isPaused ? 'Старт' : 'Пауза';
