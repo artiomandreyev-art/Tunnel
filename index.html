@@ -2143,11 +2143,13 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       for (var tz = 0; tz < ringCount; tz++) {
         var z = (baseZ + tz / 10) % 1.0;
         var perspective = Math.pow(z, 2.2);
-        var ringScale = (0.025 + perspective * 1.72) * apertureScale;
+        // Keep the soft aperture within the iPhone canvas diagonal; avoid a hard oversized rim.
+        var ringScale = Math.min((0.025 + perspective * 0.82) * apertureScale,
+          (diagHalf * 1.88) / (minDim * 1.58));
         var ringW = minDim * ringScale * 1.58;
-        var ringH = minDim * ringScale * 1.20;
+        var ringH = ringW;
         var depthAlpha = Math.sin(z * Math.PI);
-        var ringAlpha = tunnelStrength * (0.10 + 0.18 * immersionIndex) * depthAlpha *
+        var ringAlpha = tunnelStrength * (0.045 + 0.085 * immersionIndex) * depthAlpha *
           (1 - 0.38 * cosmicCalm);
         if (ringAlpha <= 0.001) continue;
         ctx.globalAlpha = ringAlpha * (0.30 + 0.45 * ringRelax);
@@ -2213,7 +2215,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       Math.ceil(deepStarClusters.length * qualityScale));
     for (var dsi = 0; dsi < activeDeepStarCount; dsi++) {
       var dsStar = deepStarClusters[dsi];
-      if (!isPaused) dsStar.z -= (faceTrackingLive ? starFlightSpeed * 0.055 : 6.05) * outerSpaceDt;
+      if (!isPaused) dsStar.z -= (faceTrackingLive ? Math.max(10, starFlightSpeed * 0.16) : 13.5) * outerSpaceDt;
       if (dsStar.z < 300) dsStar.z = 1400;
       var dsScale = 1.0 / dsStar.z * 520;
       // Perspective-sized stars: distant points stay pin-small, approaching
@@ -2259,7 +2261,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
             ndx += (lookX - ndx) * 0.055 * ncPull;
             ndy += (lookY - ndy) * 0.055 * ncPull;
           } else if (exploreWeight <= 0.01) {
-            ncDust.z -= (faceTrackingLive ? starFlightSpeed * 0.025 : 2.8) * outerSpaceDt;
+            ncDust.z -= (faceTrackingLive ? Math.max(5, starFlightSpeed * 0.075) : 6.0) * outerSpaceDt;
           }
         }
         if (ncDust.z < 60) ncDust.z = 1000;
@@ -2476,15 +2478,15 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = 0.30 * (faceTrackingLive ? (0.22 + 0.78 * lidThrottle) : 0.78);
+    ctx.globalAlpha = 0.13 * (faceTrackingLive ? (0.22 + 0.78 * lidThrottle) : 0.78);
     ctx.translate(shellX, shellY);
     ctx.rotate(gazeHuePhase + gazeSteerX * 0.18 + gazeSteerY * 0.12);
     ctx.drawImage(
       paletteSprites.rainbowIris,
-      -shellRadiusX * 1.08,
-      -shellRadiusY * 1.08,
-      shellRadiusX * 2.16,
-      shellRadiusY * 2.16
+      -shellRadiusX * 1.42,
+      -shellRadiusY * 1.42,
+      shellRadiusX * 2.84,
+      shellRadiusY * 2.84
     );
     ctx.restore();
 
