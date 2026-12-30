@@ -1075,12 +1075,15 @@
     initNebulaSprites();
     var lc = document.createElement('canvas'); lc.width = lc.height = 256;
     var lg = lc.getContext('2d');
-    var lgrad = lg.createRadialGradient(128, 128, 56, 128, 128, 126);
-    lgrad.addColorStop(0, 'rgba(0,0,0,0)');
-    lgrad.addColorStop(0.38, 'rgba(19,27,51,0.28)');
-    lgrad.addColorStop(0.67, 'rgba(67,82,130,0.95)');
-    lgrad.addColorStop(0.86, 'rgba(25,34,65,0.70)');
-    lgrad.addColorStop(1, 'rgba(2,4,10,0)');
+    // Broad feathered dark falloff: no bright circular rim or hard optical boundary.
+    // The central light remains open; the outer field gently dissolves into near-black.
+    var lgrad = lg.createRadialGradient(128, 128, 8, 128, 128, 126);
+    lgrad.addColorStop(0.00, 'rgba(0,0,0,0)');
+    lgrad.addColorStop(0.38, 'rgba(0,0,0,0)');
+    lgrad.addColorStop(0.56, 'rgba(1,2,7,0.10)');
+    lgrad.addColorStop(0.72, 'rgba(1,2,7,0.34)');
+    lgrad.addColorStop(0.88, 'rgba(1,2,7,0.62)');
+    lgrad.addColorStop(1.00, 'rgba(1,2,7,0.78)');
     lg.fillStyle = lgrad; lg.fillRect(0, 0, 256, 256);
     lensSprite = lc;
   }
@@ -1964,7 +1967,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     inspectFreeze = Math.max(0, Math.min(1, inspectFreeze));
     // Keep a living, almost-still ambient drift when gaze leaves the iris.
     // The main flow nearly pauses, but depth stars and the background never freeze.
-    var outerSpaceDt = safeDt * (1 - 0.88 * inspectFreeze);
+    var outerSpaceDt = safeDt * (1 - 0.48 * inspectFreeze);
     outerSpaceTime += outerSpaceDt;
     var microPulse = 0.5 + 0.5 * Math.sin(simTime * 0.72);
     var lidThrottle = smoothstep(0.42, 0.75, relOpen);
@@ -2094,7 +2097,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     ctx.globalAlpha = peripheralAlpha;
-    var peripheralSize = maxDim * 1.62;
+    // Keep broad color illumination inside the inner-space area; the cached
+    // vignette above feathers its perimeter into the dark screen edges.
+    var peripheralSize = minDim * 1.62;
     ctx.drawImage(peripheralSprite, cx - peripheralSize / 2, cy - peripheralSize / 2, peripheralSize, peripheralSize);
     ctx.restore();
     var coreColorSprite = paletteSprites.steel;
@@ -2123,7 +2128,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var cloudRadius = minDim * (0.20 + 0.72 * vortexFormation) * (1 + 0.025 * cloudPulse);
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = tunnelStrength * (0.035 + 0.065 * vortexFormation) * (1 - 0.35 * cosmicCalm);
+      ctx.globalAlpha = tunnelStrength * (0.012 + 0.022 * vortexFormation) * (1 - 0.35 * cosmicCalm);
       ctx.drawImage(nebulaSprites[0], fixationX - cloudRadius, fixationY - cloudRadius,
         cloudRadius * 2, cloudRadius * 2);
       ctx.globalAlpha *= 0.72;
@@ -2149,7 +2154,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         var ringW = minDim * ringScale * 1.58;
         var ringH = ringW;
         var depthAlpha = Math.sin(z * Math.PI);
-        var ringAlpha = tunnelStrength * (0.045 + 0.085 * immersionIndex) * depthAlpha *
+        var ringAlpha = tunnelStrength * (0.006 + 0.014 * immersionIndex) * depthAlpha *
           (1 - 0.38 * cosmicCalm);
         if (ringAlpha <= 0.001) continue;
         ctx.globalAlpha = ringAlpha * (0.30 + 0.45 * ringRelax);
@@ -2179,7 +2184,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     if (qualityLevel < 3 && tunnelStrength > 0.001) {
       var lensAlpha = tunnelStrength;
       ctx.save();
-      ctx.globalAlpha = lensAlpha * 0.023;
+      ctx.globalAlpha = lensAlpha * 0.004;
       var lensSize = minDim * 1.64;
       ctx.drawImage(lensSprite, cx - lensSize / 2, cy - lensSize / 2, lensSize, lensSize);
       ctx.restore();
@@ -2215,7 +2220,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       Math.ceil(deepStarClusters.length * qualityScale));
     for (var dsi = 0; dsi < activeDeepStarCount; dsi++) {
       var dsStar = deepStarClusters[dsi];
-      if (!isPaused) dsStar.z -= (faceTrackingLive ? Math.max(10, starFlightSpeed * 0.16) : 13.5) * outerSpaceDt;
+      if (!isPaused) dsStar.z -= (faceTrackingLive ? Math.max(36, starFlightSpeed * 0.75) : 48) * outerSpaceDt;
       if (dsStar.z < 300) dsStar.z = 1400;
       var dsScale = 1.0 / dsStar.z * 520;
       // Perspective-sized stars: distant points stay pin-small, approaching
@@ -2228,7 +2233,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       // Distant comets acquire a short, faint radial trace as the flow accelerates.
       // Their movement remains perspective-led and never fans sideways chaotically.
       if (dsMotionStrength > 0.025 && dsRadialDistance > 8) {
-        var dsTailLength = Math.min(13, dsRadialDistance * 0.018) * dsMotionStrength;
+        var dsTailLength = Math.min(22, dsRadialDistance * 0.032) * dsMotionStrength;
         ctx.globalAlpha = dsTwinkle * dsMotionStrength * 0.34;
         ctx.strokeStyle = dsStar.warm > 0.78 ? 'rgba(229,217,196,0.72)' : 'rgba(200,211,226,0.72)';
         ctx.lineWidth = Math.max(0.45, dsStar.size * 0.48);
@@ -2255,13 +2260,14 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         var ndy = cy + ncDust.y * minDim * ncScale - (eyeGazeYSmoothed - 0.5) * 68;
         var ncPortalDistance = Math.hypot(ndx - lookX, ndy - lookY);
         if (!isPaused) {
+          // Ambient depth motion is unconditional: gaze attraction is additive,
+          // never a branch that can freeze distant nebula dust outside its radius.
+          ncDust.z -= (faceTrackingLive ? Math.max(18, starFlightSpeed * 0.24) : 22) * outerSpaceDt;
           if (exploreWeight > 0.01 && ncPortalDistance < 240) {
             var ncPull = exploreWeight * (1 - ncPortalDistance / 240);
             ncDust.z -= 0.42 * ncPull * safeDt;
             ndx += (lookX - ndx) * 0.055 * ncPull;
             ndy += (lookY - ndy) * 0.055 * ncPull;
-          } else if (exploreWeight <= 0.01) {
-            ncDust.z -= (faceTrackingLive ? Math.max(5, starFlightSpeed * 0.075) : 6.0) * outerSpaceDt;
           }
         }
         if (ncDust.z < 60) ncDust.z = 1000;
@@ -2446,7 +2452,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       ctx.restore();
       ctx.save();
       ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 0.08 + immersionIndex * 0.28;
+      ctx.globalAlpha = 0.34 + immersionIndex * 0.30;
+      // The fade begins around the requested inner-space boundary and feathers
+      // gradually across the remaining display toward a dark outer field.
       var vignetteSize = maxDim * 1.65;
       ctx.drawImage(lensSprite, cx - vignetteSize / 2, cy - vignetteSize / 2, vignetteSize, vignetteSize);
       ctx.restore();
