@@ -680,10 +680,16 @@
   function updateBioDiagnostics() {
     var delegate = document.getElementById('pa-diag-delegate');
     var audio = document.getElementById('pa-diag-audio');
-    if (delegate) delegate.textContent = activeDelegate === 'GPU' ? 'GPU' : 'CPU';
-    if (audio) audio.textContent = audioMode === 'HTML'
-      ? 'HTML'
-      : (audioCtx ? audioCtx.state : 'suspended');
+    if (delegate) {
+      // Worker and main-thread labels include the delegate as a prefix.
+      // Match the prefix instead of requiring the whole label to equal "GPU".
+      delegate.textContent = /^GPU(?:\s|$)/i.test(activeDelegate) ? activeDelegate : activeDelegate === '—' ? '—' : activeDelegate;
+    }
+    if (audio) {
+      if (audioMode === 'HTML') audio.textContent = 'HTML · stereo';
+      else if (audioMode === 'WEB') audio.textContent = (audioCtx ? audioCtx.state : 'ready') + ' · binaural';
+      else audio.textContent = audioCtx ? audioCtx.state : '—';
+    }
     if (diagMaxBlink) {
       var blinkWindowNow = performance.now();
       while (bioBlinkPeakSamples.length && blinkWindowNow - bioBlinkPeakSamples[0].t > 3000) bioBlinkPeakSamples.shift();
@@ -854,7 +860,7 @@
       audioEnabled = true;
       audioMode = 'WEB';
       setAudioButton('Звук: Вкл', true);
-      btnAudio.title = 'Звуковая система активна. Нажмите для выключения.';
+      btnAudio.title = 'Бинауральный стереосигнал 108/118 Гц с плавной адаптацией разницы частот. Для эффекта используйте стереонаушники. Нажмите для выключения.';
       audioBuildFailed = false;
       if (!keepAwakeActive) enableWakeLock();
     } catch (e) {
@@ -868,7 +874,7 @@
         audioEnabled = true;
         audioMode = 'HTML';
         setAudioButton('Звук: HTML Вкл', true);
-        btnAudio.title = 'Резервный HTML Audio запущен.';
+        btnAudio.title = 'Встроенная резервная стереодорожка запущена. Для бинаурального эффекта используйте стереонаушники.';
         showAudioDiagnostic('Web Audio недоступен; HTML Audio запущен.');
         if (!keepAwakeActive) enableWakeLock();
       } catch (fallbackError) {
@@ -1852,7 +1858,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       filterNode.frequency.setTargetAtTime(850.0 - 530.0 * depth, audioNow, 1.15);
       // Громкость не модулируется: только плавная глубинная окраска фильтра.
       audioBusGain.gain.setTargetAtTime(0.82, audioNow, 1.0);
-      // Левый генератор остаётся 108 Гц; правый плавно снижается с 118 до 112.5 Гц.
+      // Левый генератор остаётся 108 Гц; правый плавно снижается с 118 до 104.5 Гц.
+      // Разница частот адаптируется от 10 до 3.5 Гц; стереоканалы остаются раздельными.
       if (osc2) osc2.frequency.setTargetAtTime(118.0 - 13.5 * depth, audioNow, 1.8);
       if (noiseGain) noiseGain.gain.setTargetAtTime(0.025 + 0.018 * (1 - depth), audioNow, 1.6);
     }
@@ -1937,8 +1944,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var gazeOffsetXpx = (eyeGazePositionSmoothed - 0.5) * width;
     var gazeOffsetYpx = (eyeGazeYSmoothed - 0.5) * height;
     var gazePerimeterDistance = Math.sqrt(
-      Math.pow(gazeOffsetXpx / (gazeShellMinDim * 0.0205), 2) +
-      Math.pow(gazeOffsetYpx / (gazeShellMinDim * 0.0190), 2)
+      Math.pow(gazeOffsetXpx / (gazeShellMinDim * 0.0350), 2) +
+      Math.pow(gazeOffsetYpx / (gazeShellMinDim * 0.0330), 2)
     );
     var gazeWithinFixation = faceTrackingLive && gazePerimeterDistance <= 1;
     var gazeOffCenter = Math.hypot(eyeGazePositionSmoothed - 0.5, eyeGazeYSmoothed - 0.5);
@@ -1988,7 +1995,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // Slight eyelid lowering is also fed continuously, not only after the
     // discrete half-closed state has been entered.
     var gazeMotionBrake = 1 - 0.94 * smoothstep(0.65, 12.0, gazeMotionEma);
-    var gazeCenterBrake = 1 - 0.78 * smoothstep(0.0025, 0.030, gazeOffCenter);
+    // Avoid over-braking a naturally stable gaze because of sub-pixel landmark noise.
+    // The fixation boundary is wider; speed still eases down progressively as gaze drifts.
+    var gazeCenterBrake = 1 - 0.55 * smoothstep(0.004, 0.065, gazeOffCenter);
     var eyelidPrecisionBrake = 0.30 + 0.70 * smoothstep(0.66, 0.98, relOpen);
     var biometricPrecision = gazeMotionBrake * gazeCenterBrake * eyelidPrecisionBrake;
     var targetCentralSpeed = !faceTrackingLive ? 0.45 :
