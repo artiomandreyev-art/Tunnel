@@ -251,6 +251,7 @@
 
 <script>
 (function() {
+  var lastValidFaceAt = 0;
   var canvas = document.getElementById('abyss-canvas');
   var ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
   var paraLayer = document.getElementById('parafoveal-layer');
@@ -340,7 +341,6 @@
   var eyeIrisSizeTarget = 0.28;
   var eyeIrisSizeSmoothed = 0.28;
   var eyeStableSince = 0;
-  var lastValidFaceAt = 0;
   var cameraCalibrationDone = false;
   var relOpenSmoothed = 1;
   var eyeOpenBaseline = 0;
@@ -1812,13 +1812,16 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     } else if (!faceTrackingLive) {
       focusHoldTimer = 0;
     }
-    var firstRamp = 0.08 + 1.72 * smoothstep(0, 10, focusHoldTimer);
-    var progressiveRamp = 1.8 + 3.8 * smoothstep(10, 210, fixationFlowSeconds);
-    var controlledSpeed = centeredFixation ? Math.min(5.6, progressiveRamp) *
-      Math.pow(lidThrottle, 1.35) : (halfClosed ? 1.8 * Math.pow(lidThrottle, 1.35) : 0);
-    if (centeredFixation && focusHoldTimer < 10) controlledSpeed = firstRamp * Math.pow(lidThrottle, 1.35);
-    var targetCentralSpeed = !faceTrackingLive ? 0.45 : (inspectCosmos || eyesClosed ? 0 : controlledSpeed);
-    if (inspectCosmos) targetCentralSpeed = 0;
+    // Four explicit biometric states: ambient, centered/open, half-closed, and closed.
+    // The first ten seconds ramp to 1.85; the following 200 seconds ramp to 5.6.
+    var firstRamp = 0.08 + 1.77 * smoothstep(0, 10, focusHoldTimer);
+    var progressiveRamp = 1.85 + 3.75 * smoothstep(10, 210, fixationFlowSeconds);
+    var openEyeSpeed = centeredFixation
+      ? Math.min(5.6, focusHoldTimer < 10 ? firstRamp : progressiveRamp) : 0;
+    var halfLidRatio = Math.max(0, Math.min(1, (relOpen - 0.42) / 0.30));
+    var halfClosedSpeed = 1.85 * Math.pow(smoothstep(0, 1, halfLidRatio), 1.35);
+    var targetCentralSpeed = !faceTrackingLive ? 0.45 :
+      (inspectCosmos || eyesClosed ? 0 : (halfClosed ? halfClosedSpeed : openEyeSpeed));
     centralSpeed += (targetCentralSpeed - centralSpeed) * (1 - Math.exp(-dt / 0.32));
     var AMBIENT_SPEED = 0.45;
     var starFlightSpeed = !faceTrackingLive ? 110 : centralSpeed * 92;
@@ -2218,12 +2221,14 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var opticalDepthBreath = 1 + Math.sin(tunnelTravel * Math.PI * 2) * 0.035 *
       (centeredFixation ? 1 : 0.25);
     shellRadiusX = minDim * 0.115 * opticalDepthBreath;
-    shellRadiusY = minDim * 0.092 * opticalDepthBreath * (faceTrackingLive ? (0.58 + 0.42 * lidThrottle) : 1);
+    shellRadiusY = minDim * 0.092 * opticalDepthBreath *
+      (faceTrackingLive ? (0.58 + 0.42 * lidThrottle) : 1);
     pupilX = shellX + gazeSteerX * shellRadiusX * 0.14;
     pupilY = shellY + gazeSteerY * shellRadiusY * 0.14;
     var basePupilRadius = minDim * 0.012;
-    var centerScale = 1 + (centeredFixation ? 0.05 : 0);
-    pupilRadius = basePupilRadius * (1 + Math.max(-0.45, Math.min(0.65, irisEnergy * 0.45))) * centerScale;
+    // The central fixation point is the sole element driven by relative iris-size energy.
+    pupilRadius = basePupilRadius *
+      (1 + Math.max(-0.45, Math.min(0.65, irisEnergy * 0.45)));
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     ctx.globalAlpha = 0.13;
