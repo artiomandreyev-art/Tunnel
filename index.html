@@ -1967,7 +1967,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     inspectFreeze = Math.max(0, Math.min(1, inspectFreeze));
     // Keep a living, almost-still ambient drift when gaze leaves the iris.
     // The main flow nearly pauses, but depth stars and the background never freeze.
-    var outerSpaceDt = safeDt * (1 - 0.48 * inspectFreeze);
+    // Отведение взгляда плавно останавливает всю центральную перспективу.
+    // Независимое звёздное поле ниже продолжает собственное приближение.
+    var outerSpaceDt = safeDt * (1 - inspectFreeze);
     outerSpaceTime += outerSpaceDt;
     var microPulse = 0.5 + 0.5 * Math.sin(simTime * 0.72);
     var lidThrottle = smoothstep(0.42, 0.75, relOpen);
@@ -2150,8 +2152,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         var perspective = Math.pow(z, 2.2);
         // Keep the soft aperture within the iPhone canvas diagonal; avoid a hard oversized rim.
         var ringScale = Math.min((0.025 + perspective * 0.82) * apertureScale,
-          (diagHalf * 1.88) / (minDim * 1.58));
-        var ringW = minDim * ringScale * 1.58;
+          0.96 / 1.58);
+        var ringW = Math.min(minDim * ringScale * 1.58, minDim * 0.96);
         var ringH = ringW;
         var depthAlpha = Math.sin(z * Math.PI);
         var ringAlpha = tunnelStrength * (0.006 + 0.014 * immersionIndex) * depthAlpha *
@@ -2220,7 +2222,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       Math.ceil(deepStarClusters.length * qualityScale));
     for (var dsi = 0; dsi < activeDeepStarCount; dsi++) {
       var dsStar = deepStarClusters[dsi];
-      if (!isPaused) dsStar.z -= (faceTrackingLive ? Math.max(36, starFlightSpeed * 0.75) : 48) * outerSpaceDt;
+      // Звёзды непрерывно приближаются независимо от фиксации взгляда;
+      // их глубина и размер всегда связаны одной перспективной шкалой.
+      if (!isPaused) dsStar.z -= (faceTrackingLive ? Math.max(36, starFlightSpeed * 0.75) : 48) * safeDt;
       if (dsStar.z < 300) dsStar.z = 1400;
       var dsScale = 1.0 / dsStar.z * 520;
       // Perspective-sized stars: distant points stay pin-small, approaching
@@ -2283,8 +2287,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
       var particleFlowSpeed = currentTunnelSpeed * particleMotionScale;
-      if (!isPaused) {
-        p.z -= p.vz * tunnelStep * particleMotionScale;
+      // Видимое движение частиц запускается только коротким импульсом моргания.
+      if (!isPaused && blinkPulse > 0.015) {
+        p.z -= p.vz * tunnelStep * particleMotionScale * blinkPulse;
         p.px1 += p.wx1 * particleFlowSpeed * outerSpaceDt;
         p.px2 += p.wx2 * particleFlowSpeed * outerSpaceDt;
         p.py1 += p.wy1 * particleFlowSpeed * outerSpaceDt;
@@ -2334,7 +2339,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var fadeOut = Math.min(1, (p.z - 0.06) / 0.12);
       var approachGlow = 0.55 + 1.05 * (1 - p.z);
       var depthGlow = 1.0 + 1.15 * depthLevel;
-      var alpha = Math.max(0, Math.min(0.94, p.maxAlpha * fadeIn * fadeOut * purkinjeDim * approachGlow * depthGlow));
+      var alpha = Math.max(0, Math.min(0.94, p.maxAlpha * fadeIn * fadeOut * purkinjeDim * approachGlow * depthGlow * blinkPulse));
       // Short trails connect the previous and current projected positions.
       // Since perspective is centered on (cx, cy), each trail follows a radial ray.
       if (p.lastX !== null && p.lastY !== null && alpha > 0.012) {
@@ -2501,7 +2506,10 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // One fixed fixation point: one soft halo and one crisp core, both immobile.
     pupilX = screenCenterX;
     pupilY = screenCenterY;
-    pupilRadius = minDim * 0.012 * (1 - 0.15 * Math.min(1, centralSpeed / 5.6));
+    // При отведении взгляда точка фиксации слегка увеличивается;
+    // при возвращении к центру плавно принимает исходный размер.
+    pupilRadius = minDim * 0.012 * (1 - 0.15 * Math.min(1, centralSpeed / 5.6)) *
+      (1 + 0.18 * inspectFreeze);
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     ctx.globalAlpha = 0.42;
