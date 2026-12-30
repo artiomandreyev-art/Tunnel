@@ -255,6 +255,17 @@
   var lastValidFaceAt = 0;
   var canvas = document.getElementById('abyss-canvas');
   var ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  // Invisible gaze lens: samples the current scene and returns a softly feathered
+  // magnified patch at the measured gaze coordinate. No visible cursor or ring.
+  var gazeLensCanvas = document.createElement('canvas');
+  gazeLensCanvas.width = 192;
+  gazeLensCanvas.height = 192;
+  var gazeLensCtx = gazeLensCanvas.getContext('2d', { alpha: true });
+  var gazeLensMask = gazeLensCtx.createRadialGradient(96, 96, 34, 96, 96, 96);
+  gazeLensMask.addColorStop(0, 'rgba(255,255,255,0.96)');
+  gazeLensMask.addColorStop(0.62, 'rgba(255,255,255,0.70)');
+  gazeLensMask.addColorStop(0.88, 'rgba(255,255,255,0.18)');
+  gazeLensMask.addColorStop(1, 'rgba(255,255,255,0)');
   var paraLayer = document.getElementById('parafoveal-layer');
 
   var hud = document.getElementById('hud');
@@ -2330,44 +2341,47 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       ctx.fill();
     }
 
-    // A soft responsive point marks the actual gaze location (not necessarily
-    // the fixation point). It gently grows/brightens as the eyes settle there.
-    if (faceTrackingLive && !gazeWithinFixation) {
-      // Outside the iris perimeter, feedback relocates to the actual gaze point.
-      // A settled gaze gently enlarges and brightens this local point; no pulsing.
-      var gazePointSettle = 1 - smoothstep(1.0, 12.0, gazeMotionEma);
-      var gazePointRadius = minDim * (0.0052 + 0.0040 * gazePointSettle);
+    // Invisible spherical optical lens follows gaze across the entire screen.
+    // It never draws a cursor, outline, ring, or persistent sphere: only a subtle
+    // magnification of the scene is visible where the gaze settles.
+    if (faceTrackingLive && !isPaused) {
+      var gazeDistanceFromCenter = Math.min(1, Math.hypot(
+        (eyeGazePositionSmoothed - 0.5) * width,
+        (eyeGazeYSmoothed - 0.5) * height
+      ) / Math.max(1, minDim * 0.48));
+      var gazeLensSettle = 1 - smoothstep(1.0, 15.0, gazeMotionEma);
+      var gazeLensRadius = Math.max(22, Math.min(48, minDim * 0.052));
+      // Almost imperceptible at fixation; gently stronger when exploring elsewhere.
+      var gazeLensZoom = 1.012 + 0.040 * gazeDistanceFromCenter * gazeLensSettle;
+      var gazeLensSourceDiameter = (gazeLensRadius * 2) / gazeLensZoom;
+      var gazeLensSourceDiameterPx = gazeLensSourceDiameter * dpr;
+      var gazeLensSourceX = Math.max(0, Math.min(
+        canvas.width - gazeLensSourceDiameterPx, lookX * dpr - gazeLensSourceDiameterPx * 0.5
+      ));
+      var gazeLensSourceY = Math.max(0, Math.min(
+        canvas.height - gazeLensSourceDiameterPx, lookY * dpr - gazeLensSourceDiameterPx * 0.5
+      ));
+      gazeLensCtx.clearRect(0, 0, 192, 192);
+      gazeLensCtx.globalCompositeOperation = 'source-over';
+      gazeLensCtx.globalAlpha = 1;
+      gazeLensCtx.drawImage(
+        canvas, gazeLensSourceX, gazeLensSourceY,
+        gazeLensSourceDiameterPx, gazeLensSourceDiameterPx,
+        0, 0, 192, 192
+      );
+      // Feather the circular edge to avoid any visible boundary.
+      gazeLensCtx.globalCompositeOperation = 'destination-in';
+      gazeLensCtx.fillStyle = gazeLensMask;
+      gazeLensCtx.fillRect(0, 0, 192, 192);
+      gazeLensCtx.globalCompositeOperation = 'source-over';
       ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = 0.32 + gazePointSettle * 0.34;
-      ctx.fillStyle = '#c5e3f6';
-      ctx.beginPath();
-      ctx.arc(lookX, lookY, gazePointRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha *= 0.42;
-      ctx.beginPath();
-      ctx.arc(lookX, lookY, gazePointRadius * 2.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Off-centre gaze opens a local, quiet perspective field; the central scene stays still.
-    if (exploreWeight > 0.01) {
-      var portalR = 220;
-      ctx.save();
-      ctx.globalCompositeOperation = 'screen';
-      for (var lp = 0; lp < 42; lp++) {
-        var la = lp * 2.399963;
-        var lr = portalR * Math.sqrt((lp + 1) / 42);
-        var lx = lookX + Math.cos(la) * lr;
-        var ly = lookY + Math.sin(la) * lr;
-        var inward = 0.5 + 0.5 * Math.sin(simTime * 0.8 + lp * 0.7);
-        ctx.globalAlpha = 0.045 + inward * 0.055;
-        ctx.fillStyle = '#b9c8d8';
-        ctx.beginPath();
-        ctx.arc(lx, ly, 0.65 + inward * 0.65, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = (0.10 + 0.24 * gazeLensDistanceFromCenter) *
+        (0.35 + 0.65 * gazeLensSettle);
+      ctx.drawImage(
+        gazeLensCanvas, lookX - gazeLensRadius, lookY - gazeLensRadius,
+        gazeLensRadius * 2, gazeLensRadius * 2
+      );
       ctx.restore();
     }
 
