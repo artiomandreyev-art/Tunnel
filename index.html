@@ -1924,8 +1924,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var gazeOffsetXpx = (eyeGazePositionSmoothed - 0.5) * width;
     var gazeOffsetYpx = (eyeGazeYSmoothed - 0.5) * height;
     var gazePerimeterDistance = Math.sqrt(
-      Math.pow(gazeOffsetXpx / (gazeShellMinDim * 0.115), 2) +
-      Math.pow(gazeOffsetYpx / (gazeShellMinDim * 0.092), 2)
+      Math.pow(gazeOffsetXpx / (gazeShellMinDim * 0.0195), 2) +
+      Math.pow(gazeOffsetYpx / (gazeShellMinDim * 0.0180), 2)
     );
     var gazeWithinFixation = faceTrackingLive && gazePerimeterDistance <= 1;
     var gazeOffCenter = Math.hypot(eyeGazePositionSmoothed - 0.5, eyeGazeYSmoothed - 0.5);
@@ -1940,7 +1940,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       !gazeWithinFixation;
     var exploreTarget = inspectCosmos ? 1 : 0;
     exploreWeight += (exploreTarget - exploreWeight) * (1 - Math.exp(-safeDt / 0.22));
-    inspectFreeze += (exploreTarget - inspectFreeze) * (1 - Math.exp(-safeDt / 0.30));
+    inspectFreeze += (exploreTarget - inspectFreeze) * (1 - Math.exp(-safeDt / 0.24));
     inspectFreeze = Math.max(0, Math.min(1, inspectFreeze));
     var outerSpaceDt = safeDt * (1 - inspectFreeze);
     outerSpaceTime += outerSpaceDt;
@@ -2197,6 +2197,21 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var dsx = cx + dsStar.x * minDim * dsScale - (eyeGazePositionSmoothed - 0.5) * 24;
       var dsy = cy + dsStar.y * minDim * dsScale - (eyeGazeYSmoothed - 0.5) * 24;
       var dsTwinkle = 0.35 + 0.35 * (0.5 + 0.5 * Math.sin(outerSpaceTime * 0.7 + dsStar.phase));
+      var dsRadialDistance = Math.hypot(dsx - cx, dsy - cy);
+      var dsMotionStrength = faceTrackingLive ? Math.min(1, centralSpeed / 2.8) : 0.22;
+      // Distant comets acquire a short, faint radial trace as the flow accelerates.
+      // Their movement remains perspective-led and never fans sideways chaotically.
+      if (dsMotionStrength > 0.025 && dsRadialDistance > 8) {
+        var dsTailLength = Math.min(13, dsRadialDistance * 0.018) * dsMotionStrength;
+        ctx.globalAlpha = dsTwinkle * dsMotionStrength * 0.34;
+        ctx.strokeStyle = dsStar.warm > 0.78 ? 'rgba(229,217,196,0.72)' : 'rgba(200,211,226,0.72)';
+        ctx.lineWidth = Math.max(0.45, dsStar.size * 0.48);
+        ctx.beginPath();
+        ctx.moveTo(dsx - (dsx - cx) / dsRadialDistance * dsTailLength,
+          dsy - (dsy - cy) / dsRadialDistance * dsTailLength);
+        ctx.lineTo(dsx, dsy);
+        ctx.stroke();
+      }
       ctx.globalAlpha = dsTwinkle;
       ctx.fillStyle = dsStar.warm > 0.78 ? '#e5d9c4' : '#c8d3e2';
       ctx.beginPath(); ctx.arc(dsx, dsy, dsStar.size, 0, Math.PI * 2); ctx.fill();
@@ -2311,20 +2326,21 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
     // A soft responsive point marks the actual gaze location (not necessarily
     // the fixation point). It gently grows/brightens as the eyes settle there.
-    if (faceTrackingLive && gazeOffCenter > 0.006) {
+    if (faceTrackingLive && !gazeWithinFixation) {
+      // Outside the iris perimeter, feedback relocates to the actual gaze point.
+      // A settled gaze gently enlarges and brightens this local point; no pulsing.
       var gazePointSettle = 1 - smoothstep(1.0, 12.0, gazeMotionEma);
-      var gazePointRadius = minDim * (0.0042 + 0.0028 * gazePointSettle);
-      var gazePointPulse = 0.5 + 0.5 * Math.sin(simTime * 1.35);
+      var gazePointRadius = minDim * (0.0048 + 0.0032 * gazePointSettle);
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
-      ctx.globalAlpha = 0.18 + gazePointSettle * 0.20 + gazePointPulse * 0.035;
-      ctx.fillStyle = '#b9d8ee';
+      ctx.globalAlpha = 0.24 + gazePointSettle * 0.28;
+      ctx.fillStyle = '#c5e3f6';
       ctx.beginPath();
-      ctx.arc(lookX, lookY, gazePointRadius * (1.0 + gazePointPulse * 0.08), 0, Math.PI * 2);
+      ctx.arc(lookX, lookY, gazePointRadius, 0, Math.PI * 2);
       ctx.fill();
-      ctx.globalAlpha *= 0.48;
+      ctx.globalAlpha *= 0.42;
       ctx.beginPath();
-      ctx.arc(lookX, lookY, gazePointRadius * 2.4, 0, Math.PI * 2);
+      ctx.arc(lookX, lookY, gazePointRadius * 2.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -2394,11 +2410,13 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
     // Keep the iris shell visibly wider than the fixed point, with almost no
     // breathing/pulsation; the existing slow rotation remains intact.
-    var opticalDepthBreath = 1 + Math.sin(tunnelTravel * Math.PI * 2) * 0.008 *
-      (centeredFixation ? 1 : 0.18);
-    shellRadiusX = minDim * 0.121 * opticalDepthBreath;
-    shellRadiusY = minDim * 0.097 * opticalDepthBreath *
-      (faceTrackingLive ? (0.58 + 0.42 * lidThrottle) : 1);
+    var opticalDepthBreath = 1 + Math.sin(tunnelTravel * Math.PI * 2) * 0.002 *
+      (centeredFixation ? 1 : 0.12);
+    // The rendered iris diameter is now only about 1.4–1.6x the fixed core.
+    // The gaze-lock ellipse above is slightly wider than this visible rim.
+    shellRadiusX = minDim * 0.0138 * opticalDepthBreath;
+    shellRadiusY = minDim * 0.0128 * opticalDepthBreath *
+      (faceTrackingLive ? (0.82 + 0.18 * lidThrottle) : 1);
 
     // Rotation and drift are coupled to sustained fixation; no independent idle motion.
     if (faceTrackingLive && gazeWithinFixation) {
