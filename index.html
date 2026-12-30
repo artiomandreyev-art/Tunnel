@@ -2352,23 +2352,38 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var gazeLensSettle = 1 - smoothstep(1.0, 15.0, gazeMotionEma);
       var gazeLensRadius = Math.max(22, Math.min(48, minDim * 0.052));
       // Almost imperceptible at fixation; gently stronger when exploring elsewhere.
+      // Keep the lens optically subtle: a small 1.2–5.2% magnification,
+      // with a restrained blend that strengthens only after the gaze settles.
       var gazeLensZoom = 1.012 + 0.040 * gazeDistanceFromCenter * gazeLensSettle;
       var gazeLensSourceDiameter = (gazeLensRadius * 2) / gazeLensZoom;
       var gazeLensSourceDiameterPx = gazeLensSourceDiameter * dpr;
-      var gazeLensSourceX = Math.max(0, Math.min(
-        canvas.width - gazeLensSourceDiameterPx, lookX * dpr - gazeLensSourceDiameterPx * 0.5
-      ));
-      var gazeLensSourceY = Math.max(0, Math.min(
-        canvas.height - gazeLensSourceDiameterPx, lookY * dpr - gazeLensSourceDiameterPx * 0.5
-      ));
+      var gazeLensSourceLeft = lookX * dpr - gazeLensSourceDiameterPx * 0.5;
+      var gazeLensSourceTop = lookY * dpr - gazeLensSourceDiameterPx * 0.5;
+      // Clip the sampled source at the canvas edges without shifting its centre.
+      // The previous clamp moved the sampled image inward near screen corners,
+      // so the optical reaction appeared offset from the actual gaze coordinate.
+      var gazeLensClipLeft = Math.max(0, gazeLensSourceLeft);
+      var gazeLensClipTop = Math.max(0, gazeLensSourceTop);
+      var gazeLensClipRight = Math.min(canvas.width, gazeLensSourceLeft + gazeLensSourceDiameterPx);
+      var gazeLensClipBottom = Math.min(canvas.height, gazeLensSourceTop + gazeLensSourceDiameterPx);
+      var gazeLensClipWidth = Math.max(0, gazeLensClipRight - gazeLensClipLeft);
+      var gazeLensClipHeight = Math.max(0, gazeLensClipBottom - gazeLensClipTop);
       gazeLensCtx.clearRect(0, 0, 192, 192);
       gazeLensCtx.globalCompositeOperation = 'source-over';
       gazeLensCtx.globalAlpha = 1;
-      gazeLensCtx.drawImage(
-        canvas, gazeLensSourceX, gazeLensSourceY,
-        gazeLensSourceDiameterPx, gazeLensSourceDiameterPx,
-        0, 0, 192, 192
-      );
+      if (gazeLensClipWidth > 0 && gazeLensClipHeight > 0) {
+        var gazeLensDestX = (gazeLensClipLeft - gazeLensSourceLeft) /
+          gazeLensSourceDiameterPx * 192;
+        var gazeLensDestY = (gazeLensClipTop - gazeLensSourceTop) /
+          gazeLensSourceDiameterPx * 192;
+        var gazeLensDestWidth = gazeLensClipWidth / gazeLensSourceDiameterPx * 192;
+        var gazeLensDestHeight = gazeLensClipHeight / gazeLensSourceDiameterPx * 192;
+        gazeLensCtx.drawImage(
+          canvas, gazeLensClipLeft, gazeLensClipTop,
+          gazeLensClipWidth, gazeLensClipHeight,
+          gazeLensDestX, gazeLensDestY, gazeLensDestWidth, gazeLensDestHeight
+        );
+      }
       // Feather the circular edge to avoid any visible boundary.
       gazeLensCtx.globalCompositeOperation = 'destination-in';
       gazeLensCtx.fillStyle = gazeLensMask;
@@ -2376,7 +2391,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       gazeLensCtx.globalCompositeOperation = 'source-over';
       ctx.save();
       ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = (0.10 + 0.24 * gazeLensDistanceFromCenter) *
+      ctx.globalAlpha = (0.07 + 0.15 * gazeDistanceFromCenter) *
         (0.35 + 0.65 * gazeLensSettle);
       ctx.drawImage(
         gazeLensCanvas, lookX - gazeLensRadius, lookY - gazeLensRadius,
