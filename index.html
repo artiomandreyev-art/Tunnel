@@ -2191,8 +2191,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     }
 
     var depthLevel = Math.max(0, Math.min(1, tunnelStrength * 0.55 + fixationFlowProgress * 0.45));
-    var flowDensity = 46 + vortexFormation * 190 +
-      Math.min(80, Math.max(0, currentTunnelSpeed - 1) * 12);
+    var flowDensity = 34 + vortexFormation * 132 +
+      Math.min(56, Math.max(0, currentTunnelSpeed - 1) * 9);
     var cosmicDensity = 270 + 35 * cosmicCalm;
     var desiredCount = Math.max(24, Math.round(Math.min(1400,
       flowDensity * (1 - cosmicCalm) + cosmicDensity * cosmicCalm) * qualityScale));
@@ -2341,6 +2341,25 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       ctx.fill();
     }
 
+    // A blink produces one short, restrained golden particle scatter, then fades.
+    if (blinkPulse > 0.015) {
+      var blinkBurstAge = Math.max(0, (perfNow - blinkEventAt) / 1000);
+      var blinkBurstRadius = minDim * (0.018 + blinkBurstAge * 0.105);
+      var blinkBurstFade = blinkPulse * (1 - smoothstep(0.65, 1.5, blinkBurstAge));
+      for (var bpi = 0; bpi < 16; bpi++) {
+        var blinkAngle = bpi * 2.399963 + blinkBurstAge * (0.18 + bpi * 0.003);
+        var blinkRadius = blinkBurstRadius * (0.72 + 0.28 * Math.sin(bpi * 1.71));
+        var bx = screenCenterX + Math.cos(blinkAngle) * blinkRadius;
+        var by = screenCenterY + Math.sin(blinkAngle) * blinkRadius;
+        ctx.globalAlpha = blinkBurstFade * (0.24 + 0.42 * ((bpi % 4) / 3));
+        ctx.fillStyle = '#e9c58a';
+        ctx.beginPath();
+        ctx.arc(bx, by, 0.65 + (bpi % 3) * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
     // Invisible spherical optical lens follows gaze across the entire screen.
     // It never draws a cursor, outline, ring, or persistent sphere: only a subtle
     // magnification of the scene is visible where the gaze settles.
@@ -2354,7 +2373,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       // Almost imperceptible at fixation; gently stronger when exploring elsewhere.
       // Keep the lens optically subtle: a small 1.2–5.2% magnification,
       // with a restrained blend that strengthens only after the gaze settles.
-      var gazeLensZoom = 1.012 + 0.040 * gazeDistanceFromCenter * gazeLensSettle;
+      var gazeLensZoom = 1.018 + 0.032 * gazeLensSettle * (0.35 + 0.65 * gazeDistanceFromCenter);
       var gazeLensSourceDiameter = (gazeLensRadius * 2) / gazeLensZoom;
       var gazeLensSourceDiameterPx = gazeLensSourceDiameter * dpr;
       var gazeLensSourceLeft = lookX * dpr - gazeLensSourceDiameterPx * 0.5;
@@ -2391,8 +2410,8 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       gazeLensCtx.globalCompositeOperation = 'source-over';
       ctx.save();
       ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = (0.07 + 0.15 * gazeDistanceFromCenter) *
-        (0.35 + 0.65 * gazeLensSettle);
+      ctx.globalAlpha = (0.10 + 0.10 * gazeDistanceFromCenter) *
+        (0.42 + 0.58 * gazeLensSettle);
       ctx.drawImage(
         gazeLensCanvas, lookX - gazeLensRadius, lookY - gazeLensRadius,
         gazeLensRadius * 2, gazeLensRadius * 2
@@ -2433,15 +2452,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     shellX = screenCenterX;
     shellY = screenCenterY;
 
-    // Keep the iris shell visibly wider than the fixed point, with almost no
-    // breathing/pulsation; the existing slow rotation remains intact.
-    var opticalDepthBreath = 1 + Math.sin(tunnelTravel * Math.PI * 2) * 0.002 *
-      (centeredFixation ? 1 : 0.12);
-    // The rendered iris diameter is now only about 1.4–1.6x the fixed core.
-    // The gaze-lock ellipse above is slightly wider than this visible rim.
-    shellRadiusX = minDim * 0.0138 * opticalDepthBreath;
-    shellRadiusY = minDim * 0.0128 * opticalDepthBreath *
-      (faceTrackingLive ? (0.82 + 0.18 * lidThrottle) : 1);
+    // Rainbow Iris is a narrow, circular rim immediately surrounding the fixed core.
+    // Its geometry never follows gaze; eyelid opening modulates only its presence.
+    var opticalDepthBreath = 1 + Math.sin(tunnelTravel * Math.PI * 2) * 0.0015;
+    shellRadiusX = minDim * 0.0069 * opticalDepthBreath;
+    shellRadiusY = shellRadiusX;
 
     // Rotation and drift are coupled to sustained fixation; no independent idle motion.
     if (faceTrackingLive && gazeWithinFixation) {
@@ -2452,7 +2467,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
 
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = 0.19;
+    ctx.globalAlpha = 0.30 * (faceTrackingLive ? (0.22 + 0.78 * lidThrottle) : 0.78);
     ctx.translate(shellX, shellY);
     ctx.rotate(gazeHuePhase + gazeSteerX * 0.18 + gazeSteerY * 0.12);
     ctx.drawImage(
@@ -2467,7 +2482,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     // One fixed fixation point: one soft halo and one crisp core, both immobile.
     pupilX = screenCenterX;
     pupilY = screenCenterY;
-    pupilRadius = minDim * 0.012;
+    pupilRadius = minDim * 0.012 * (1 - 0.15 * Math.min(1, centralSpeed / 5.6));
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     ctx.globalAlpha = 0.42;
