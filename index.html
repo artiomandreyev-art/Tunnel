@@ -1946,9 +1946,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var gazeShellMinDim = Math.max(1, Math.min(width, height));
     var gazeOffsetXpx = (eyeGazePositionSmoothed - 0.5) * width;
     var gazeOffsetYpx = (eyeGazeYSmoothed - 0.5) * height;
+    // The active gaze perimeter follows the second visible iris boundary.
+    // A small ellipse keeps gaze monitoring sensitive without reacting to tiny landmark noise.
     var gazePerimeterDistance = Math.sqrt(
-      Math.pow(gazeOffsetXpx / (gazeShellMinDim * 0.0350), 2) +
-      Math.pow(gazeOffsetYpx / (gazeShellMinDim * 0.0330), 2)
+      Math.pow(gazeOffsetXpx / (gazeShellMinDim * 0.1150), 2) +
+      Math.pow(gazeOffsetYpx / (gazeShellMinDim * 0.1080), 2)
     );
     var gazeWithinFixation = faceTrackingLive && gazePerimeterDistance <= 1;
     var gazeOffCenter = Math.hypot(eyeGazePositionSmoothed - 0.5, eyeGazeYSmoothed - 0.5);
@@ -1985,12 +1987,13 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     } else if (!faceTrackingLive) {
       focusHoldTimer = 0;
     }
-    // Speed remains at a quiet baseline for the first 30 seconds of steady fixation.
-    // It then rises gradually; partial eyelid closure proportionally slows the same ramp.
-    var firstRamp = 0.08 + 1.77 * smoothstep(30, 60, focusHoldTimer);
-    var progressiveRamp = 1.85 + 3.75 * smoothstep(60, 260, focusHoldTimer);
-    var fixationRampSpeed = Math.min(5.6,
-      focusHoldTimer < 60 ? firstRamp : progressiveRamp);
+    // Sustained fixation builds a clearly perceptible but comfortable flow.
+    // The upper limit is deliberately restrained so the scene remains trackable.
+    // Partial eyelid closure proportionally slows the same ramp.
+    var firstRamp = 0.08 + 1.12 * smoothstep(30, 75, focusHoldTimer);
+    var progressiveRamp = 1.20 + 1.80 * smoothstep(75, 300, focusHoldTimer);
+    var fixationRampSpeed = Math.min(3.0,
+      focusHoldTimer < 75 ? firstRamp : progressiveRamp);
     var openEyeSpeed = centeredFixation ? fixationRampSpeed : 0;
     var halfLidRatio = Math.max(0, Math.min(1, (relOpen - 0.42) / 0.30));
     var halfClosedSpeed = halfClosed
@@ -2146,7 +2149,12 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var ringCount = qualityLevel === 3 ? 5 : (qualityLevel === 2 ? 8 : 12);
       var apertureScale = (1 + 0.82 * vortexFormation) * (1 - 0.62 * cosmicCalm);
       ctx.save();
+      // Hard-clip every optical ring to the visible canvas, including its soft sprite edges.
+      ctx.beginPath();
+      ctx.rect(0, 0, width, height);
+      ctx.clip();
       ctx.globalCompositeOperation = 'screen';
+      var speedEmission = 0.78 + 0.42 * smoothstep(0.08, 3.0, currentTunnelSpeed);
       for (var tz = 0; tz < ringCount; tz++) {
         var z = (baseZ + tz / 10) % 1.0;
         var perspective = Math.pow(z, 2.2);
@@ -2157,7 +2165,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         var ringH = ringW;
         var depthAlpha = Math.sin(z * Math.PI);
         var ringAlpha = tunnelStrength * (0.006 + 0.014 * immersionIndex) * depthAlpha *
-          (1 - 0.38 * cosmicCalm);
+          (1 - 0.38 * cosmicCalm) * speedEmission;
         if (ringAlpha <= 0.001) continue;
         ctx.globalAlpha = ringAlpha * (0.30 + 0.45 * ringRelax);
         ctx.drawImage(paletteSprites.emerald, fixationX - ringW / 2, fixationY - ringH / 2, ringW, ringH);
