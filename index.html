@@ -176,6 +176,7 @@
   #btn-camera.active { border-color: #8dc9e8; background: rgba(82,111,155,.28); }
 
 
+#pa-session-clock{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:6;color:rgba(220,225,238,.56);font:10px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:.14em;pointer-events:none;text-shadow:0 1px 8px rgba(0,0,0,.7)}
 #pa-diagnostics-toggle{position:fixed;right:12px;bottom:12px;z-index:10020;border:1px solid rgba(180,205,255,.24);border-radius:20px;background:rgba(8,12,25,.58);color:rgba(225,235,255,.78);font:11px -apple-system,BlinkMacSystemFont,sans-serif;padding:7px 10px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 #pa-diagnostics{position:fixed;right:12px;bottom:48px;z-index:10020;min-width:174px;padding:9px 11px;border:1px solid rgba(180,205,255,.18);border-radius:12px;background:rgba(5,9,20,.70);color:rgba(225,235,255,.88);font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.18)}
 #pa-diagnostics[hidden]{display:none}#pa-diagnostics .diag-row{display:flex;justify-content:space-between;gap:14px}#pa-diagnostics b{font-weight:600;color:#d9e7ff}
@@ -185,6 +186,7 @@
 <body>
 
 <canvas id="abyss-canvas"></canvas>
+<div id="pa-session-clock" aria-live="off">00:00 / 15:00</div>
 <div id="parafoveal-layer"></div>
 
 <div id="hud">
@@ -403,6 +405,19 @@
   function getActiveSessionDuration(now) {
     if (now === undefined) now = performance.now();
     return activeSessionDuration + (sessionResumeAt ? now - sessionResumeAt : 0);
+  }
+  function updateSessionDirector(dt, now) {
+    var elapsed = Math.max(0, getActiveSessionDuration(now) / 1000);
+    var bounded = Math.min(900, elapsed);
+    var clock = document.getElementById('pa-session-clock');
+    if (clock) {
+      var mm = Math.floor(bounded / 60);
+      var ss = Math.floor(bounded % 60);
+      clock.textContent = (mm < 10 ? '0' : '') + mm + ':' + (ss < 10 ? '0' : '') + ss + ' / 15:00';
+      clock.style.opacity = elapsed >= 855 ? String(0.56 * (1 - smoothstep(855, 900, elapsed))) : '0.56';
+    }
+    return { elapsed: bounded, remaining: Math.max(0, 900 - elapsed),
+      exit: smoothstep(855, 900, elapsed), complete: elapsed >= 900 };
   }
   var FIXATION_ENTER = 0.75;
   var FIXATION_EXIT = 0.69;
@@ -1000,7 +1015,8 @@
 
   // Статические текстуры сцены создаются один раз; в кадре выполняется только drawImage.
   var lensSprite = null;
-  var hazeSprite = null;
+  var nebulaSprites = [];
+  var blinkWaveSprite = null;
   function makeSoftSprite(rgb, size, innerAlpha, middleAlpha) {
     var c = document.createElement('canvas');
     c.width = c.height = size;
@@ -1014,8 +1030,16 @@
     g.fillRect(0, 0, size, size);
     return c;
   }
+  function initNebulaSprites() {
+    nebulaSprites = [
+      makeSoftSprite('76,91,126', 256, 0.78, 0.30),
+      makeSoftSprite('112,91,132', 256, 0.62, 0.24),
+      makeSoftSprite('166,139,112', 256, 0.48, 0.18)
+    ];
+    blinkWaveSprite = makeSoftSprite('188,158,190', 256, 0.54, 0.20);
+  }
   function initSceneSprites() {
-    hazeSprite = makeSoftSprite('91,112,163', 256, 1.0, 0.42);
+    initNebulaSprites();
     var lc = document.createElement('canvas'); lc.width = lc.height = 256;
     var lg = lc.getContext('2d');
     var lgrad = lg.createRadialGradient(128, 128, 56, 128, 128, 126);
@@ -1417,6 +1441,7 @@
             eyeLastBlink = false;
             setEyeStatus('Недостаточная видимость обоих глаз');
           } else {
+            lastValidFaceAt = timestamp;
             var leftRatio = leftEyeWidth > 0 ? (leftIris.x - leftOuter.x) / (leftInner.x - leftOuter.x) : 0.5;
             var rightRatio = (rightIris.x - rightInner.x) / (rightOuter.x - rightInner.x);
             var gazeRatio = (leftRatio + rightRatio) / 2;
@@ -1751,8 +1776,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       }
     }
 
-    // Сеанс не имеет автоматического тайм-аута или принудительного выхода.
-    SessionDirector_update(perfNow);
+    var sessionStage = { elapsed: 0, remaining: 900, exit: 0, complete: false };
+    if (!isPaused) {
+      sessionStage = updateSessionDirector(dt, perfNow);
+      SessionDirector_update(perfNow);
+    }
     maybeSpeakAffirmation(perfNow);
     var phaseReturn = 0;
     var phase2to3 = smoothstep(0.42, 0.72, immersionIndex) * (1.0 - phaseReturn);
@@ -1763,7 +1791,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       (perfNow - lastValidFaceAt) < 750;
     var relOpen = Math.max(0, Math.min(1.25, relOpenSmoothed));
     var gazeOffCenter = Math.hypot(eyeGazePositionSmoothed - 0.5, eyeGazeYSmoothed - 0.5);
-    var centeredFixation = faceTrackingLive && relOpen >= 0.72 && gazeOffCenter < 0.24;
+    var centeredFixation = faceTrackingLive && relOpen >= 0.72 && gazeOffCenter < 0.24 && gazeStability >= 0.60;
     var halfClosed = faceTrackingLive && relOpen >= 0.42 && relOpen < 0.72 && gazeOffCenter < 0.24;
     var eyesClosed = faceTrackingLive && relOpen < 0.42;
     var inspectCosmos = faceTrackingLive && relOpen >= 0.42 && gazeOffCenter >= 0.24;
@@ -1772,7 +1800,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var exploreWeight = inspectCosmos ? 1 : 0;
     var microPulse = 0.5 + 0.5 * Math.sin(simTime * 0.72);
     var lidThrottle = smoothstep(0.42, 0.75, relOpen);
-    var gazeStability = Math.max(0, Math.min(1, gazeStability));
+    gazeStability = Math.max(0, Math.min(1, gazeStability));
     var irisRelativeChange = (faceTrackingLive && irisProxyBaseline && irisProxyBaseline > 0)
       ? Math.max(-0.15, Math.min(0.15, eyeIrisSizeSmoothed / irisProxyBaseline - 1)) : 0;
     var irisEnergy = irisRelativeChange;
@@ -1932,7 +1960,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
       ctx.globalAlpha = tunnelStrength * (0.035 + 0.065 * vortexFormation) * (1 - 0.35 * cosmicCalm);
-      ctx.drawImage(hazeSprite, fixationX - cloudRadius, fixationY - cloudRadius,
+      ctx.drawImage(nebulaSprites[0], fixationX - cloudRadius, fixationY - cloudRadius,
         cloudRadius * 2, cloudRadius * 2);
       ctx.globalAlpha *= 0.72;
       ctx.drawImage(paletteSprites.violet, fixationX - cloudRadius * 0.78,
@@ -1975,7 +2003,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       ctx.globalCompositeOperation='source-over';
       ctx.globalAlpha=Math.min(0.30,bioFog*0.34);
       var fogSize=minDim*(1.55+bioFog*0.22);
-      ctx.drawImage(hazeSprite, fixationX-fogSize/2, fixationY-fogSize/2, fogSize, fogSize);
+      ctx.drawImage(nebulaSprites[0], fixationX-fogSize/2, fixationY-fogSize/2, fogSize, fogSize);
       ctx.restore();
     }
 
@@ -2002,7 +2030,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
         var h = hazeBlobs[hb];
         var hs = h[2] * 2;
         ctx.globalAlpha = h[3] * lensAlpha;
-        ctx.drawImage(hazeSprite, h[0] - hs / 2, h[1] - hs / 2, hs, hs);
+        ctx.drawImage(nebulaSprites[0], h[0] - hs / 2, h[1] - hs / 2, hs, hs);
       }
       ctx.restore();
     }
@@ -2035,14 +2063,25 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     if (qualityLevel < 3) {
       for (var nci = 0; nci < nebulaClouds.length; nci++) {
         var ncDust = nebulaClouds[nci];
-        if (!isPaused) ncDust.z -= (faceTrackingLive ? starFlightSpeed * 0.025 : 2.8) * dt;
-        if (ncDust.z < 60) ncDust.z = 1000;
         var ncScale = 360 / ncDust.z;
         var ndx = cx + ncDust.x * minDim * ncScale - (eyeGazePositionSmoothed - 0.5) * 68;
         var ndy = cy + ncDust.y * minDim * ncScale - (eyeGazeYSmoothed - 0.5) * 68;
+        var ncPortalDistance = Math.hypot(ndx - lookX, ndy - lookY);
+        if (!isPaused) {
+          if (inspectCosmos && ncPortalDistance < 240) {
+            var ncPull = exploreWeight * (1 - ncPortalDistance / 240);
+            ncDust.z -= 0.42 * ncPull * dt;
+            ndx += (lookX - ndx) * 0.055 * ncPull;
+            ndy += (lookY - ndy) * 0.055 * ncPull;
+          } else if (!inspectCosmos) {
+            ncDust.z -= (faceTrackingLive ? starFlightSpeed * 0.025 : 2.8) * dt;
+          }
+        }
+        if (ncDust.z < 60) ncDust.z = 1000;
         var ndR = ncDust.r * (0.55 + ncScale * 0.45);
+        var nebulaSprite = nebulaSprites[nci % 3];
         ctx.globalAlpha = ncDust.a * (0.8 + 0.2 * microPulse);
-        ctx.drawImage(hazeSprite, ndx - ndR, ndy - ndR, ndR * 2, ndR * 2);
+        ctx.drawImage(nebulaSprite, ndx - ndR, ndy - ndR, ndR * 2, ndR * 2);
       }
       ctx.globalAlpha = 1;
     }
@@ -2050,9 +2089,9 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     var focal = minDim * 0.00042;
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
+      var particleFlowSpeed = currentTunnelSpeed * particleMotionScale;
       if (!isPaused) {
         p.z -= p.vz * tunnelStep * particleMotionScale;
-        var particleFlowSpeed = currentTunnelSpeed * particleMotionScale;
         p.px1 += p.wx1 * particleFlowSpeed * dt;
         p.px2 += p.wx2 * particleFlowSpeed * dt;
         p.py1 += p.wy1 * particleFlowSpeed * dt;
@@ -2065,6 +2104,16 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var scale = focal / Math.max(p.z, 0.05);
       var rawX = p.x3d + wanderX;
       var rawY = p.y3d + wanderY;
+      var portalProbeX = cx + rawX * scale * (1 - 0.30 * cosmicCalm);
+      var portalProbeY = cy + rawY * scale * (1 - 0.30 * cosmicCalm);
+      var portalDistance = Math.hypot(portalProbeX - lookX, portalProbeY - lookY);
+      var localPortalWeight = inspectCosmos && portalDistance < 240
+        ? exploreWeight * (1 - portalDistance / 240) : 0;
+      if (!isPaused && localPortalWeight > 0.01) {
+        var localPortalSpeed = 0.62 * localPortalWeight;
+        p.z -= localPortalSpeed * safeDt;
+        scale = focal / Math.max(p.z, 0.05);
+      }
       var orbitAngle = vortexFormation * (0.55 + (1 - p.z) * 2.25) +
         Math.sin(simTime * 0.18 + p.px2) * 0.08 * vortexFormation;
       var orbitX = rawX * Math.cos(orbitAngle) - rawY * Math.sin(orbitAngle);
@@ -2072,6 +2121,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var calmDrift = 1 - 0.30 * cosmicCalm;
       var sx = cx + orbitX * scale * calmDrift;
       var sy = cy + orbitY * scale * calmDrift;
+      if (localPortalWeight > 0.01) {
+        var localPerspectivePull = Math.min(0.34, 0.11 * localPortalWeight);
+        sx += (lookX - sx) * localPerspectivePull;
+        sy += (lookY - sy) * localPerspectivePull;
+      }
 
       if (p.z <= 0.06 || sx < -40 || sx > width + 40 || sy < -40 || sy > height + 40) {
         particles[i] = createParticle(false);
@@ -2136,7 +2190,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       ctx.globalCompositeOperation = 'screen';
       ctx.globalAlpha = veilAlpha * 0.55;
       var veilSize = minDim * (1.15 + immersionIndex * 0.42);
-      ctx.drawImage(hazeSprite, cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
+      ctx.drawImage(nebulaSprites[0], cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
       ctx.globalCompositeOperation = 'screen';
       ctx.globalAlpha = 0.08 + 0.20 * velvetMix;
       ctx.drawImage(paletteSprites.velvet, cx - veilSize / 2, cy - veilSize / 2, veilSize, veilSize);
@@ -2173,7 +2227,7 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     ctx.globalAlpha = 0.13;
-    ctx.drawImage(hazeSprite, shellX - shellRadiusX * 1.65, shellY - shellRadiusY * 1.65,
+    ctx.drawImage(nebulaSprites[0], shellX - shellRadiusX * 1.65, shellY - shellRadiusY * 1.65,
       shellRadiusX * 3.3, shellRadiusY * 3.3);
     ctx.globalAlpha = 0.22;
     ctx.strokeStyle = 'rgba(184,198,218,0.42)';
@@ -2186,10 +2240,11 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
     ctx.fillStyle = '#e6e1d8';
     ctx.beginPath(); ctx.arc(pupilX, pupilY, Math.max(1.5, pupilRadius * 0.55), 0, Math.PI * 2); ctx.fill();
     var blinkWave = blinkEventAt ? Math.max(0, 1 - (perfNow - blinkEventAt) / 520) : 0;
-    if (blinkWave > 0.01) {
-      ctx.globalAlpha = blinkWave * 0.12;
-      ctx.strokeStyle = '#d8dce2';
-      ctx.beginPath(); ctx.arc(pupilX, pupilY, pupilRadius * (2 + (1 - blinkWave) * 5), 0, Math.PI * 2); ctx.stroke();
+    if (blinkWave > 0.01 && blinkWaveSprite) {
+      var blinkWaveSize = pupilRadius * (10 + (1 - blinkWave) * 18);
+      ctx.globalAlpha = blinkWave * 0.10;
+      ctx.drawImage(blinkWaveSprite, pupilX - blinkWaveSize / 2,
+        pupilY - blinkWaveSize / 2, blinkWaveSize, blinkWaveSize);
     }
     ctx.restore();
 
@@ -2200,6 +2255,15 @@ function BioStateTracker_update(now, blinkL, blinkR, gazeX, gazeY, valid) {
       var blinkLabel = blinkPulse > 0.05 ? 'Золото' : (blinkTension > 0.35 ? 'Напряжение' : 'Спокойно');
       var fogLabel = velvetMix > 0.18 ? 'Бархат' : (eyeGazePositionSmoothed < 0.38 ? 'Сапфир' : (eyeGazePositionSmoothed > 0.62 ? 'Аметист' : 'Бирюза'));
       colorChannelStatus.textContent = 'Ядро: ' + coreLabel + ' · Кольца: ' + ringLabel + ' · Моргание: ' + blinkLabel + ' · Туман: ' + fogLabel;
+    }
+
+    if (sessionStage.exit > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = Math.min(0.72, sessionStage.exit * 0.72);
+      ctx.fillStyle = '#020308';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
     }
 
     frameRenderMs = performance.now() - canvasRenderStart; // canvas cost; cadence is tracked separately
